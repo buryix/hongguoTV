@@ -9,7 +9,7 @@ class AppCommentPages {
     private val transport = CommentTransport()
 
     fun read(series: String, episode: String, cursor: String): JSONObject {
-        require(series.matches(Regex("[0-9]{6,30}")) && episode.matches(Regex("[0-9]{6,30}")))
+        require(series.matches(REGEX_DIGITS_6_30) && episode.matches(REGEX_DIGITS_6_30))
         validateCursor(cursor)
         val payload =
             JSONObject()

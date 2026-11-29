@@ -49,7 +49,7 @@ internal object SearchPayload {
                         .ifEmpty { video.str("title") }.ifEmpty {
                             row.optJSONObject("search_high_light")?.optJSONObject("title")?.str("text").orEmpty()
                         }.ifEmpty { row.str("cell_name") })
-                    if (!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) continue
+                    if (!id.matches(REGEX_DIGITS_1_30) || title.isBlank()) continue
                     val count = video.optInt("episode_cnt")
                     items += Series(id, title, cleanUrl(video.str("cover").ifEmpty { video.str("cover_url") }.ifEmpty { video.str("series_cover") }),
                         video.str("video_desc").ifEmpty { video.str("series_intro") },

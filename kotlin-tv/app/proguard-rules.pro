@@ -2,3 +2,4 @@
 -dontwarn javax.naming.**
 -dontwarn javax.mail.**
 -dontwarn javax.activation.**
+-keep class com.aliyun.libheif.** { *; }

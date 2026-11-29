@@ -1,0 +1,76 @@
+name: Build Patched Release APK
+
+on:
+  push:
+    branches: [patch]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare release keystore
+        env:
+          HONGGUOTV_KEYSTORE_B64: ${{ secrets.HONGGUOTV_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$HONGGUOTV_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          test -s "$RUNNER_TEMP/release.p12"
+          echo "HONGGUOTV_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006'
+
+      - name: Run tests, lint and build patched release APKs
+        env:
+          HONGGUOTV_STORE_PASSWORD: ${{ secrets.HONGGUOTV_STORE_PASSWORD }}
+          HONGGUOTV_KEY_ALIAS: ${{ secrets.HONGGUOTV_KEY_ALIAS }}
+          HONGGUOTV_KEY_PASSWORD: ${{ secrets.HONGGUOTV_KEY_PASSWORD }}
+        run: |
+          ./kotlin-tv/gradlew -p kotlin-tv :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleRelease -PlegacyAudio=false --console=plain
+
+      - name: Collect and publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VER=$(sed -n 's/.*versionName = .*?: "\([^"]*\)".*/\1/p' kotlin-tv/app/build.gradle.kts)
+          mkdir -p dist
+          cp kotlin-tv/app/build/platform/outputs/apk/release/app-armeabi-v7a-release.apk "dist/hongguotv-kotlin-${VER}-android6-arm32-v7a.apk"
+          cp kotlin-tv/app/build/platform/outputs/apk/release/app-arm64-v8a-release.apk "dist/hongguotv-kotlin-${VER}-android6-arm64-v8a.apk"
+          cp kotlin-tv/app/build/platform/outputs/apk/release/app-universal-release.apk "dist/hongguotv-kotlin-${VER}-android6.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+          ls -lh dist
+          TAG="patch-v${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (HEIC software decode + 32-bit stability patch)" --notes "1. 软件解码 HEIC 封面图 (com.aliyun:libheif)，解决晶晨芯片硬解 400px .heic 封面导致的推荐页绿屏花条。\n2. 静态化 core/app 高频 Regex 实例，降低 32 位 ARM 固件下 ICU RegexPattern GC 释放崩溃风险。"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: patched-release-apks
+          path: |
+            dist/
+            kotlin-tv/app/build/platform/reports/lint-results-release.*
+
+      - name: Cleanup signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"

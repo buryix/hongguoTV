@@ -16,7 +16,7 @@ class TimedComments(
     fun clearCache() = synchronized(cache) { cache.clear() }
 
     fun read(series: String, episode: String, start: Long, duration: Long, cursor: String = ""): JSONObject {
-        require(series.matches(Regex("[0-9]{6,30}")) && episode.matches(Regex("[0-9]{6,30}")))
+        require(series.matches(DIGITS_6_30) && episode.matches(DIGITS_6_30))
         require(start >= 0 && duration > start && duration <= 86400000)
         require(cursor.length <= 16384)
         val key = "$series/$episode/$start/$duration/$cursor"
@@ -57,6 +57,9 @@ class TimedComments(
     }
 
     companion object {
+        private val DIGITS_6_30 = REGEX_DIGITS_6_30
+        private val CONTROL_CHARS = Regex("[\\p{Cc}\\u2028\\u2029]")
+
         fun parse(
             result: JSONObject,
             series: String,
@@ -89,7 +92,7 @@ class TimedComments(
                         .optJSONObject("content")
                         ?.optString("text")
                         .orEmpty()
-                        .replace(Regex("[\\p{Cc}\\u2028\\u2029]"), " ")
+                        .replace(CONTROL_CHARS, " ")
                         .trim()
                         .take(180)
                 if (id.isBlank() || text.isBlank() || !seen.add(id)) continue

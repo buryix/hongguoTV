@@ -13,7 +13,7 @@ data class DiscoverySelection(val values: Map<String, String> = emptyMap()) {
     init {
         require(
             values.all { (key, value) ->
-                key in labels && value.matches(Regex("[a-zA-Z0-9_-]{1,80}"))
+                key in labels && value.matches(REGEX_FILTER_ID)
             }
         )
     }
@@ -105,7 +105,7 @@ internal object FilteredDiscoveryParser {
                 .mapNotNull { video ->
                     val id = video.str("series_id")
                     val title = video.str("title")
-                    if (!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) return@mapNotNull null
+                    if (!id.matches(REGEX_DIGITS_1_30) || title.isBlank()) return@mapNotNull null
                     val tags =
                         runCatching {
                                 JSONArray(video.str("category_schema"))
@@ -143,7 +143,7 @@ internal object FilteredDiscoveryParser {
                                 val id = it.str("selector_item_id")
                                 val name = it.str("show_name")
                                 if (
-                                    id.matches(Regex("[a-zA-Z0-9_-]{1,80}")) &&
+                                    id.matches(REGEX_FILTER_ID) &&
                                         name.isNotBlank() &&
                                         name.length <= 40
                                 )

@@ -97,8 +97,8 @@ internal constructor(
             val cellId = it.optString("cellId")
             val planId = it.optString("planId")
             val versionTag = it.optString("versionTag")
-            if (!cellId.matches(Regex("[1-9][0-9]{0,29}")) ||
-                !planId.matches(Regex("[1-9][0-9]{0,29}")) ||
+            if (!cellId.matches(REGEX_POS_DIGITS_1_30) ||
+                !planId.matches(REGEX_POS_DIGITS_1_30) ||
                 versionTag.length > 4096 || versionTag.any { ch -> ch == '\r' || ch == '\n' || ch == '\u0000' }) return false
             CellFlow(cellId, planId, versionTag)
         }
@@ -425,8 +425,8 @@ class RecommendationFeed(
             }.orEmpty()
             val planId = tab.str("bookstore_id")
             val version = tab.str("version_tag")
-            if (!cellId.matches(Regex("[1-9][0-9]{0,29}")) ||
-                !planId.matches(Regex("[1-9][0-9]{0,29}")) || version.length > 4096 ||
+            if (!cellId.matches(REGEX_POS_DIGITS_1_30) ||
+                !planId.matches(REGEX_POS_DIGITS_1_30) || version.length > 4096 ||
                 version.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
             return RecommendationCursor.CellFlow(cellId, planId, version)
         }
@@ -518,7 +518,7 @@ class RecommendationFeed(
                             row.str("series_title")
                                 .ifBlank { row.str("book_name") }
                                 .ifBlank { row.str("title") }
-                        if (!id.matches(Regex("[0-9]{1,24}")) || title.isBlank()) null
+                        if (!id.matches(REGEX_DIGITS_1_24) || title.isBlank()) null
                         else
                             Series(
                                 id,
@@ -548,7 +548,7 @@ class RecommendationFeed(
                         val count = row.optInt("episode_cnt")
                         if (
                             id in items.map { it.id } &&
-                                first.matches(Regex("[0-9]{1,30}")) &&
+                                first.matches(REGEX_DIGITS_1_30) &&
                                 count > 0
                         )
                             id to TrialHint(first, count)

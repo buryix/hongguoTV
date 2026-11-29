@@ -21,6 +21,8 @@ object RelatedWorks {
     // A final season may end in 「完结篇」: 「…第三季完结篇」 is season 3 of 「…」. Only that edition:
     // 「第X季」 elsewhere in a title can be part of the name itself (「爱在第三季的我们」).
     private val seasonWithEdition = Regex("第([0-9零〇一二两三四五六七八九十百]+)季\\s*(?:完结篇|完結篇)$")
+    private val punctOrSpace = Regex("[\\p{P}\\p{Z}\\s]")
+    private val numericId = REGEX_DIGITS_1_30
 
     private fun seasonNumber(value: String): Int? {
         value.toIntOrNull()?.let { return it.takeIf { n -> n > 0 } }
@@ -44,7 +46,7 @@ object RelatedWorks {
     }
 
     private fun stem(title: String) = (marker(title)?.first ?: title.trim())
-        .replace(Regex("[\\p{P}\\p{Z}\\s]"), "")
+        .replace(punctOrSpace, "")
 
     fun ordered(current: Series, rows: List<RelatedWork>): List<RelatedWork> = rows.sortedWith(
         compareBy<RelatedWork> { if (stem(it.series.title) == stem(current.title)) 0 else 1 }
@@ -83,7 +85,7 @@ object RelatedWorks {
                 val type = row.optInt("content_type")
                 if (
                     id == currentId ||
-                        !id.matches(Regex("[0-9]{1,30}")) ||
+                        !id.matches(numericId) ||
                         title.isBlank() ||
                         type !in listOf(1004, 1007)
                 )

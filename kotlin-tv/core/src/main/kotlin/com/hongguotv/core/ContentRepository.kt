@@ -441,7 +441,7 @@ constructor(
 
     private fun valid(rows: List<Series>) =
         rows
-            .filter { it.id.matches(Regex("[0-9]{1,30}")) && it.title.isNotBlank() }
+            .filter { it.id.matches(REGEX_DIGITS_1_30) && it.title.isNotBlank() }
             .distinctBy { it.id }
 
     fun comicRanking(page: Int = 1): CatalogPage {
@@ -537,7 +537,7 @@ constructor(
 
     fun discover(category: DramaCategory, topic: String = "", page: Int = 1): CatalogPage {
         require(
-            page in 1..100 && (topic.isEmpty() || topic.matches(Regex("[a-z0-9]+(?:-[a-z0-9]+)*")))
+            page in 1..100 && (topic.isEmpty() || topic.matches(REGEX_SLUG))
         )
         val path = "/category/${category.route}" + if (topic.isBlank()) "" else "/$topic"
         val data = router("$site$path?page=$page")
@@ -721,7 +721,7 @@ constructor(
     private val producerCredits = linkedMapOf<String, ProducerCredit>()
 
     private fun producerMetadata(ids: List<String>): Map<String, ProducerCredit> {
-        require(ids.all { it.matches(Regex("[0-9]{1,30}")) })
+        require(ids.all { it.matches(REGEX_DIGITS_1_30) })
         val result = synchronized(producerCredits) { producerCredits.filterKeys { it in ids } }.toMutableMap()
         for (batch in ids.distinct().filterNot { it in result }.chunked(20)) {
             val signed = signer.sign(
@@ -767,7 +767,7 @@ constructor(
     private val relatedCache = linkedMapOf<String, List<RelatedWork>>()
 
     fun related(id: String, force: Boolean = false): List<RelatedWork> {
-        require(id.matches(Regex("[0-9]{1,30}")))
+        require(id.matches(REGEX_DIGITS_1_30))
         if (!force)
             synchronized(relatedCache) {
                 relatedCache[id]?.let {
@@ -836,7 +836,7 @@ constructor(
     fun detail(id: String): Detail = warmDetails.take(id) ?: fetchDetail(id)
 
     private fun fetchDetail(id: String): Detail {
-        require(id.matches(Regex("[0-9]{1,30}")))
+        require(id.matches(REGEX_DIGITS_1_30))
         val o =
             router("$site/detail?series_id=$id")
                 .optJSONObject("detail_page")
@@ -938,7 +938,7 @@ constructor(
 
     /** 诊断旁路：返回原始 video_list 各档（含 bytevc2），不参与正式播放路径；relay 探针专用。 */
     fun rawVideoModel(id: String): List<Rendition> {
-        require(id.matches(Regex("[0-9]{1,30}")))
+        require(id.matches(REGEX_DIGITS_1_30))
         val entry = tabVideoModel(id, playbackSession.profile(http)) ?: return emptyList()
         val model = entry.optJSONObject("video_model") ?: JSONObject(entry.str("video_model"))
         return model.optJSONArray("video_list")?.objects().orEmpty().mapNotNull { row ->
@@ -1142,8 +1142,8 @@ constructor(
     /** 读取一集的可播档位；前台按会话路径健康度选择，后台只轻量准备一次。 */
     @JvmOverloads
     fun streamLadder(id: String, metadataAhead: List<String> = emptyList(), speculative: Boolean = false): StreamLadder {
-        require(id.matches(Regex("[0-9]{1,30}")))
-        require(metadataAhead.size <= 2 && metadataAhead.all { it.matches(Regex("[0-9]{1,30}")) })
+        require(id.matches(REGEX_DIGITS_1_30))
+        require(metadataAhead.size <= 2 && metadataAhead.all { it.matches(REGEX_DIGITS_1_30) })
         val firstRead = synchronized(requestedPlaybackModels) {
             val first = requestedPlaybackModels.add(id)
             while (requestedPlaybackModels.size > 64) requestedPlaybackModels.remove(requestedPlaybackModels.first())
@@ -1464,7 +1464,7 @@ constructor(
 
     private val devices = PlayerDeviceSource(http)
     internal fun registeredStream(id: String, maxQuality: Int = 1080): StreamInfo {
-        require(id.matches(Regex("[0-9]{1,30}")))
+        require(id.matches(REGEX_DIGITS_1_30))
         for(attempt in 0..1) {
             try { return playerStream(id,maxQuality) }
             catch(e: DeviceRejectedException) { devices.invalidate() }
@@ -1473,7 +1473,7 @@ constructor(
         return currentStream(id,maxQuality)
     }
     internal fun currentStream(id: String, maxQuality: Int = 1080): StreamInfo {
-        require(id.matches(Regex("[0-9]{1,30}")))
+        require(id.matches(REGEX_DIGITS_1_30))
         val signed=signer.sign("https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/",VendorConstants.device + mapOf("video_id" to id,"video_id_type" to "0","device_level" to "1","need_all_video_definition" to "1","need_mp4_align" to "0","use_os_player" to "0","video_platform" to "1024","source" to "0","from_video_id" to ""))
         val data=try { JSONObject(playbackText(signed.url,signed)) } catch(e: org.json.JSONException) {
             throw PlaybackSourceException(PlaybackSourceException.Reason.INVALID_RESPONSE)

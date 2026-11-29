@@ -38,8 +38,7 @@ class CommentEmoji(private val context: Context) {
 
     fun render(text: String, size: Float): CharSequence {
         val result = SpannableStringBuilder(text)
-        val pattern = Regex("""(?:\[|［|【)([^\]］】]{1,20})(?:\]|］|】)""")
-        for (match in pattern.findAll(text)) {
+        for (match in EMOJI_PATTERN.findAll(text)) {
             val file = names[match.groupValues[1]] ?: continue
             val bitmap =
                 cache[file]
@@ -63,5 +62,9 @@ class CommentEmoji(private val context: Context) {
             )
         }
         return result
+    }
+
+    private companion object {
+        val EMOJI_PATTERN = Regex("""(?:\[|［|【)([^\]］】]{1,20})(?:\]|］|】)""")
     }
 }

@@ -343,7 +343,7 @@ fun main(args: Array<String>) {
         val session = PlaybackDeviceSession()
         val repo = ContentRepository(playbackSession = session)
         try {
-            val explicit = args.firstOrNull { it.matches(Regex("[0-9]{1,30}")) }
+            val explicit = args.firstOrNull { it.matches(REGEX_DIGITS_1_30) }
             val samples =
                 if (explicit != null) {
                     listOf("explicit" to explicit)
@@ -416,7 +416,7 @@ fun main(args: Array<String>) {
         val session = PlaybackDeviceSession()
         val repo = ContentRepository(playbackSession = session)
         try {
-            val ids = args.filter { it.matches(Regex("[0-9]{1,30}")) }
+            val ids = args.filter { it.matches(REGEX_DIGITS_1_30) }
             val targets =
                 if (ids.isNotEmpty()) {
                     ids
@@ -457,7 +457,7 @@ fun main(args: Array<String>) {
         val repo = ContentRepository(playbackSession = session)
         try {
             val seriesId =
-                args.firstOrNull { it.matches(Regex("[0-9]{1,30}")) }
+                args.firstOrNull { it.matches(REGEX_DIGITS_1_30) }
                     ?: error("用法: --tab-episodes <seriesId> [count]")
             val count =
                 args.mapNotNull { it.toIntOrNull() }.maxOrNull() ?: 4
@@ -517,7 +517,7 @@ fun main(args: Array<String>) {
                 "post_nocookie", "post_nostub", "post_playback_v",
             )
         try {
-            val ids = args.filter { it.matches(Regex("[0-9]{1,30}")) }
+            val ids = args.filter { it.matches(REGEX_DIGITS_1_30) }
             val episodes =
                 if (ids.isNotEmpty()) {
                     ids
@@ -562,7 +562,7 @@ fun main(args: Array<String>) {
         val session = PlaybackDeviceSession()
         val repo = ContentRepository(playbackSession = session)
         try {
-            val episodes = args.filter { it.matches(Regex("[0-9]{1,30}")) }
+            val episodes = args.filter { it.matches(REGEX_DIGITS_1_30) }
             check(episodes.isNotEmpty()) { "用法: --novel-batch <episodeId> [episodeId2...]" }
             for (level in listOf(1, 3)) {
                 for (host in PlayRetryPlan.hosts) {
@@ -589,7 +589,7 @@ fun main(args: Array<String>) {
         val repo = ContentRepository(playbackSession = session)
         try {
             val episode =
-                args.firstOrNull { it.matches(Regex("[0-9]{1,30}")) }
+                args.firstOrNull { it.matches(REGEX_DIGITS_1_30) }
                     ?: error("用法: --tab-ua <episodeId>")
             val uas =
                 listOf(
@@ -809,7 +809,7 @@ fun main(args: Array<String>) {
     }
     val detail =
         repository.detail(
-            args.firstOrNull { it.matches(Regex("[0-9]{1,30}")) } ?: home.items.first().id
+            args.firstOrNull { it.matches(REGEX_DIGITS_1_30) } ?: home.items.first().id
         )
     println("detail=${detail.series.title}; episodes=${detail.episodes.size}")
     val stream = repository.stream(detail.episodes.first())

@@ -29,7 +29,7 @@ data class PlayerDevice(
             val o = JSONObject(raw)
             val deviceId = o.optString("device_id")
             val installId = o.optString("install_id")
-            if (!deviceId.matches(Regex("[0-9]{1,25}")) || !installId.matches(Regex("[0-9]{1,25}"))) return null
+            if (!deviceId.matches(REGEX_DIGITS_1_25) || !installId.matches(REGEX_DIGITS_1_25)) return null
             PlayerDevice(deviceId, installId, o.optString("cdid"), o.optString("openudid"), o.optString("secret_key"))
         }.getOrNull()
     }

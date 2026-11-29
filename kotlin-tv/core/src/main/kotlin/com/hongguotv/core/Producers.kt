@@ -17,10 +17,10 @@ object Producers {
             val id = row.str("book_id")
             val media = row.str("media_id")
             val name = row.str("author")
-            if (!id.matches(Regex("[0-9]{1,30}")) || name.isBlank()) return@mapNotNull null
+            if (!id.matches(REGEX_DIGITS_1_30) || name.isBlank()) return@mapNotNull null
             val count = row.optInt("total_chapter_num", row.optInt("chapter_number", row.optInt("final_chapter_number")))
             id to ProducerCredit(
-                Producer(media.takeIf { it.matches(Regex("[1-9][0-9]{0,29}")) }.orEmpty(), name),
+                Producer(media.takeIf { it.matches(REGEX_POS_DIGITS_1_30) }.orEmpty(), name),
                 Series(id, row.str("book_name"), cleanUrl(row.str("thumb_url")), row.str("abstract"),
                     if (count > 0) "全 $count 集" else ""),
             )

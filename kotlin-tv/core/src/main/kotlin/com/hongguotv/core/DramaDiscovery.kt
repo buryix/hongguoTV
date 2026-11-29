@@ -34,7 +34,7 @@ class DramaDiscoveryState {
     var browse: DiscoveryMemory? = null
 
     fun select(category: DramaCategory, topic: String = "") {
-        require(topic.isEmpty() || topic.matches(Regex("[a-z0-9]+(?:-[a-z0-9]+)*")))
+        require(topic.isEmpty() || topic.matches(REGEX_SLUG))
         this.category = category
         this.topic = topic
         info = null
@@ -73,7 +73,7 @@ internal object DiscoveryParser {
                     val label = it.str("show_name")
                     if (
                         id.length <= 80 &&
-                            id.matches(Regex("[a-z0-9]+(?:-[a-z0-9]+)*")) &&
+                            id.matches(REGEX_SLUG) &&
                             label.isNotBlank() &&
                             label.length <= 40
                     )

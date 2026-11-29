@@ -91,7 +91,7 @@ internal object ComicRank {
                                 },
                             )
                         }
-                        .filter { it.id.matches(Regex("[0-9]{1,30}")) && it.title.isNotBlank() }
+                        .filter { it.id.matches(REGEX_DIGITS_1_30) && it.title.isNotBlank() }
                         .distinctBy { it.id }
                 return CatalogPage(
                     items,
@@ -132,7 +132,7 @@ internal object ComicRank {
                     val heading = article.attr("aria-labelledby")
                     val id = heading.removePrefix("rank-title-")
                     val title = article.getElementById(heading)?.text().orEmpty()
-                    if (!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) return@mapNotNull null
+                    if (!id.matches(REGEX_DIGITS_1_30) || title.isBlank()) return@mapNotNull null
                     if (id !in positions)
                         positions[id] =
                             RankPosition(

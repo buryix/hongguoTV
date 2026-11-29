@@ -14,6 +14,8 @@ import android.os.Looper
 import android.util.LruCache
 import android.view.View
 import android.widget.ImageView
+import com.aliyun.libheif.HeifInfo
+import com.aliyun.libheif.HeifNative
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
@@ -38,6 +40,28 @@ class ArtworkLoader(context: Context) {
         const val PRIORITY_PREFETCH = 2
         private const val MAX_PENDING = 24
         private const val MAX_BYTES = 4 * 1024 * 1024
+        private val HEIF_BRANDS = setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1")
+
+        private fun fourcc(bytes: ByteArray, offset: Int): String =
+            String(bytes, offset, 4, Charsets.US_ASCII)
+
+        private fun isHeifContainer(bytes: ByteArray): Boolean {
+            if (bytes.size < 16) return false
+            if (fourcc(bytes, 4) != "ftyp") return false
+            val boxSize =
+                ((bytes[0].toInt() and 0xFF) shl 24) or
+                    ((bytes[1].toInt() and 0xFF) shl 16) or
+                    ((bytes[2].toInt() and 0xFF) shl 8) or
+                    (bytes[3].toInt() and 0xFF)
+            val limit = min(bytes.size, if (boxSize in 16..256) boxSize else 64)
+            if (fourcc(bytes, 8) in HEIF_BRANDS) return true
+            var pos = 16
+            while (pos + 4 <= limit) {
+                if (fourcc(bytes, pos) in HEIF_BRANDS) return true
+                pos += 4
+            }
+            return false
+        }
     }
 
     private data class Key(
@@ -413,6 +437,10 @@ class ArtworkLoader(context: Context) {
                     }
                 }
         if (job.cancelled) return null
+        if (isHeifContainer(bytes)) {
+            decodeHeifSoftware(bytes, job)?.let { return it }
+            if (job.cancelled) return null
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth !in 1..32768 || bounds.outHeight !in 1..32768) return null
@@ -469,5 +497,58 @@ class ArtworkLoader(context: Context) {
             return null
         }
         return result
+    }
+
+    private fun decodeHeifSoftware(bytes: ByteArray, job: Job): Bitmap? {
+        return try {
+            val info = HeifInfo()
+            if (!HeifNative.getInfo(info, bytes.size.toLong(), bytes)) return null
+            val first = info.frameList.firstOrNull() ?: return null
+            val outW = first.width
+            val outH = first.height
+            if (outW !in 1..4096 || outH !in 1..4096) return null
+            if (outW.toLong() * outH > (if (lowRam) 2 else 4) * 1024 * 1024) return null
+            val targetScale =
+                if (job.key.crop)
+                    max(job.key.width.toDouble() / outW, job.key.height.toDouble() / outH)
+                else
+                    min(job.key.width.toDouble() / outW, job.key.height.toDouble() / outH)
+            val maxEdge = max(1024, max(job.key.width, job.key.height) * 2)
+            val fit = min(1.0, min(targetScale, maxEdge.toDouble() / max(outW, outH)))
+            val width = max(1, (outW * fit).toInt())
+            val height = max(1, (outH * fit).toInt())
+            val decoded = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val ok =
+                try {
+                    HeifNative.toRgba(bytes.size.toLong(), bytes, decoded)
+                } catch (problem: Throwable) {
+                    decoded.recycle()
+                    throw problem
+                }
+            if (!ok) {
+                decoded.recycle()
+                return null
+            }
+            if (job.cancelled) {
+                decoded.recycle()
+                return null
+            }
+            val result =
+                try {
+                    if (decoded.width == width && decoded.height == height) decoded
+                    else Bitmap.createScaledBitmap(decoded, width, height, true)
+                } catch (problem: Throwable) {
+                    decoded.recycle()
+                    throw problem
+                }
+            if (result !== decoded) decoded.recycle()
+            if (job.cancelled) {
+                result.recycle()
+                return null
+            }
+            result
+        } catch (_: Throwable) {
+            null
+        }
     }
 }

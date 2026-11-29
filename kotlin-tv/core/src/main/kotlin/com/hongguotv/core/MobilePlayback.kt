@@ -56,7 +56,7 @@ internal object MobilePlayback {
      */
     fun videoTabRequest(id: String, device: Map<String, String>, host: String, now: Long,
                         signing: MobilePlaybackSigner = signer): Request.Builder {
-        require(id.matches(Regex("[0-9]{1,30}")))
+        require(id.matches(REGEX_DIGITS_1_30))
         RequestScope.ensureActive()
         val values = query(device, signing.currentAppProtocol) + linkedMapOf(
             "video_id" to id, "video_id_type" to "0", "device_level" to "1",
@@ -89,7 +89,7 @@ internal object MobilePlayback {
         host: String? = null,
         acceptable: (Rendition) -> Boolean = { true },
     ): StreamLadder {
-        require(id.matches(Regex("[0-9]{1,30}")))
+        require(id.matches(REGEX_DIGITS_1_30))
         RequestScope.ensureActive()
         val currentApp = signer.currentAppProtocol
         val query = query(device, currentApp) + ("_rticket" to now.toString())
