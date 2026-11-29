@@ -89,16 +89,26 @@ class StreamLadderTest {
     }
 
     @Test
-    fun unalignedHighTierIsDeprioritizedButKeptAsFallback() {
-        val order =
+    fun unalignedHighTierIsDeprioritizedOnlyWhenAlignedPreferenceEnabled() {
+        val defaultOrder =
             ladder(
                     rendition(1080, "bytevc1", 1924, 1080),
                     rendition(720, "bytevc1", 720, 1280),
                 )
                 .playbackOrder(1080)
-        assertEquals(listOf(720, 1080), order.map { it.quality })
+        assertEquals(listOf(1080, 720), defaultOrder.map { it.quality })
 
-        val onlyUnaligned = ladder(rendition(1080, "bytevc1", 1924, 1080)).playbackOrder(1080)
+        val alignedOrder =
+            ladder(
+                    rendition(1080, "bytevc1", 1924, 1080),
+                    rendition(720, "bytevc1", 720, 1284),
+                )
+                .playbackOrder(1080, preferAlignedDimensions = true)
+        assertEquals(listOf(720, 1080), alignedOrder.map { it.quality })
+
+        val onlyUnaligned =
+            ladder(rendition(1080, "bytevc1", 1924, 1080))
+                .playbackOrder(1080, preferAlignedDimensions = true)
         assertEquals(listOf(1080), onlyUnaligned.map { it.quality })
     }
 }

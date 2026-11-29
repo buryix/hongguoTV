@@ -254,6 +254,7 @@ internal fun openStream(
     metadataAhead: List<String> = emptyList(),
     speculative: Boolean = false,
     allowQualityFallback: Boolean = true,
+    preferAlignedDimensions: Boolean = false,
     supportsTrack: (VideoTracks.Track?) -> Boolean,
 ): OpenedStream? {
     fun prepare(ladder: StreamLadder): OpenedStream? {
@@ -261,7 +262,7 @@ internal fun openStream(
         // Choose the source tier BEFORE device filtering. A rejected high tier must not silently
         // become a lower tier when the user disabled automatic quality changes.
         val highest = ladder.renditions.filter { it.quality <= maxQuality }.maxOfOrNull { it.quality }
-        for (rendition in ladder.playbackOrder(maxQuality) {
+        for (rendition in ladder.playbackOrder(maxQuality, preferAlignedDimensions) {
             (allowQualityFallback || it.quality == highest) && supportsRendition(it)
         }) {
             val video = RemoteVideo(http, rendition.toStreamInfo())

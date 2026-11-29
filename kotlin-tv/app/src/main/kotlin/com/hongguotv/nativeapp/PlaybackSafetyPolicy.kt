@@ -9,7 +9,7 @@ import com.hongguotv.core.VideoTracks
 
 /** Keep 1 GB, 32-bit devices away from the high-resolution allocation path before codec creation. */
 internal class PlaybackSafetyPolicy(
-    private val is32Bit: Boolean = false,
+    val is32Bit: Boolean = false,
     lowRam: Boolean = false,
     totalMemoryBytes: Long = 0,
     private val automaticQuality: () -> Boolean = { true },

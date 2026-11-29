@@ -3218,6 +3218,7 @@ class MainActivity : Activity() {
                             recentPlaybackSources,
                             metadataAhead = data.episodes.drop(selectedIndex + 1).take(2),
                             allowQualityFallback = library.autoQualityDowngrade,
+                            preferAlignedDimensions = playbackSafety.is32Bit,
                         ) {
                             qualityRecovery.accepts(requestedId, it) &&
                                 acceptsPlaybackTrack(it, playbackSafety, selectedDecoderMode, failureScope, library.autoQualityDowngrade)
@@ -3507,6 +3508,7 @@ class MainActivity : Activity() {
                                     metadataAhead = metadataAhead,
                                     speculative = true,
                                     allowQualityFallback = library.autoQualityDowngrade,
+                                    preferAlignedDimensions = playbackSafety.is32Bit,
                                 ) {
                                     qualityRecovery.accepts(id, it) &&
                                         acceptsPlaybackTrack(it, playbackSafety, selectedDecoderMode, failureScope, library.autoQualityDowngrade)
@@ -3748,7 +3750,7 @@ class MainActivity : Activity() {
      * processing offsets when its renderer stops, so this does not measure lip sync directly.
      */
     private fun playbackDriftListener(p: ExoPlayer): AnalyticsListener {
-        val guard = PlaybackSyncGuard(resyncThresholdUs = 80_000, minFrames = 60, cooldownMs = 20_000)
+        val guard = PlaybackSyncGuard()
         return object : AnalyticsListener {
             private var bufferingStartedAt: Long? = null
 
@@ -3788,7 +3790,7 @@ class MainActivity : Activity() {
                                 "HongguoTV",
                                 "Resync after audio/video drift ${window.averageUs/1000}ms at ${formatTime(p.currentPosition)}",
                             )
-                            p.seekTo((p.currentPosition - 1).coerceAtLeast(0))
+                            p.seekTo(p.currentPosition)
                         }
                     }
             }
@@ -3868,7 +3870,7 @@ class MainActivity : Activity() {
                     it.addAnalyticsListener(diagnostics)
                     it.addAnalyticsListener(playbackDriftListener(it))
                     val p = it
-                    it.addAnalyticsListener(PlaybackAudioRecovery(p, enabled = true) {
+                    it.addAnalyticsListener(PlaybackAudioRecovery(p) {
                         player === p && foreground && playbackReady && !playError && !waitingForFirstFrame &&
                             pendingSeek == null && pendingEpisodeTarget == null && !playerModalOpen()
                     })

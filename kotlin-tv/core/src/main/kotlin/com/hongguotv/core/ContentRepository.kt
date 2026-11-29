@@ -134,10 +134,20 @@ class StreamLadder(val renditions: List<Rendition>) {
     private val hardwarePreferred =
         compareBy<Rendition> { if (isHardwareFriendlySize(it)) 1 else 0 }.thenComparing(better)
 
-    fun select(maxQuality: Int, supported: (Rendition) -> Boolean = { true }): Rendition? {
+    fun select(
+        maxQuality: Int,
+        supported: (Rendition) -> Boolean = { true },
+    ): Rendition? = select(maxQuality, false, supported)
+
+    fun select(
+        maxQuality: Int,
+        preferAlignedDimensions: Boolean,
+        supported: (Rendition) -> Boolean = { true },
+    ): Rendition? {
+        val comparator = if (preferAlignedDimensions) hardwarePreferred else better
         val pool = renditions.filter(supported).ifEmpty { renditions }
-        return pool.filter { it.quality in 1..maxQuality }.maxWithOrNull(hardwarePreferred)
-            ?: pool.filter { it.quality <= 0 }.maxWithOrNull(hardwarePreferred)
+        return pool.filter { it.quality in 1..maxQuality }.maxWithOrNull(comparator)
+            ?: pool.filter { it.quality <= 0 }.maxWithOrNull(comparator)
             ?: pool.minWithOrNull(better)
     }
 
@@ -145,9 +155,16 @@ class StreamLadder(val renditions: List<Rendition>) {
     fun playbackOrder(
         maxQuality: Int,
         supported: (Rendition) -> Boolean = { true },
+    ): List<Rendition> = playbackOrder(maxQuality, false, supported)
+
+    fun playbackOrder(
+        maxQuality: Int,
+        preferAlignedDimensions: Boolean,
+        supported: (Rendition) -> Boolean = { true },
     ): List<Rendition> {
+        val comparator = if (preferAlignedDimensions) hardwarePreferred else better
         return renditions.filter { it.quality <= maxQuality && supported(it) }
-            .sortedWith(hardwarePreferred.reversed())
+            .sortedWith(comparator.reversed())
     }
 
     companion object {
@@ -157,7 +174,7 @@ class StreamLadder(val renditions: List<Rendition>) {
             val w = r.width ?: return true
             val h = r.height ?: return true
             if (w <= 0 || h <= 0) return true
-            return maxOf(w, h) < 1080 || (w % 8 == 0 && h % 8 == 0)
+            return minOf(w, h) < 1080 || (w % 8 == 0 && h % 8 == 0)
         }
     }
 }

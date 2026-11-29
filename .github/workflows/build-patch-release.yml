@@ -64,7 +64,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "hongguoTV $VER (HEIC JNI leak fix + 32-bit stability + A/V sync)" --notes "1. 纯 Kotlin 解析 HEIC 宽高并加锁单线程解码，消除 libheif getInfo JNI 泄漏。\\n2. 32 位 arm32-v7a 启用 vmSafeMode 禁用 ART JIT 避免编译器崩溃。\\n3. 选流降权非 8 对齐 >=1080P 流（有备选则避让花屏，无备选仍保留兜底）。\\n4. 启用全端 AudioTrack 时钟恢复与 80ms/pos-1 音画重同步，优化极米倍速音画同步。"
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI A/V sync & 1080P stream priority)" --notes "1. 恢复解码前端 50ms 滞后丢帧保护，消除 MStar 硬解音画漂移。\n2. 退回 PlaybackSyncGuard 默认阈值与原厂 Android <= 22 音频时钟重置，避免频繁 keyframe seek 冲刷硬解器。\n3. 仅在 32 位设备开启 >=1080P 8像素对齐流优先，64 位极米恢复最高画质 1080P 优先，不再误降级 540P。"
           fi
 
       - uses: actions/upload-artifact@v4
