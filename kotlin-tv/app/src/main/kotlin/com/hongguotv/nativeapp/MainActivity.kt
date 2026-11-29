@@ -3748,7 +3748,7 @@ class MainActivity : Activity() {
      * processing offsets when its renderer stops, so this does not measure lip sync directly.
      */
     private fun playbackDriftListener(p: ExoPlayer): AnalyticsListener {
-        val guard = PlaybackSyncGuard()
+        val guard = PlaybackSyncGuard(resyncThresholdUs = 80_000, minFrames = 60, cooldownMs = 20_000)
         return object : AnalyticsListener {
             private var bufferingStartedAt: Long? = null
 
@@ -3788,7 +3788,7 @@ class MainActivity : Activity() {
                                 "HongguoTV",
                                 "Resync after audio/video drift ${window.averageUs/1000}ms at ${formatTime(p.currentPosition)}",
                             )
-                            p.seekTo(p.currentPosition)
+                            p.seekTo((p.currentPosition - 1).coerceAtLeast(0))
                         }
                     }
             }
@@ -3868,7 +3868,7 @@ class MainActivity : Activity() {
                     it.addAnalyticsListener(diagnostics)
                     it.addAnalyticsListener(playbackDriftListener(it))
                     val p = it
-                    it.addAnalyticsListener(PlaybackAudioRecovery(p) {
+                    it.addAnalyticsListener(PlaybackAudioRecovery(p, enabled = true) {
                         player === p && foreground && playbackReady && !playError && !waitingForFirstFrame &&
                             pendingSeek == null && pendingEpisodeTarget == null && !playerModalOpen()
                     })

@@ -87,4 +87,18 @@ class StreamLadderTest {
         assertNull(ladder().select(1080))
         assertTrue(ladder().playbackOrder(1080).isEmpty())
     }
+
+    @Test
+    fun unalignedHighTierIsDeprioritizedButKeptAsFallback() {
+        val order =
+            ladder(
+                    rendition(1080, "bytevc1", 1924, 1080),
+                    rendition(720, "bytevc1", 720, 1280),
+                )
+                .playbackOrder(1080)
+        assertEquals(listOf(720, 1080), order.map { it.quality })
+
+        val onlyUnaligned = ladder(rendition(1080, "bytevc1", 1924, 1080)).playbackOrder(1080)
+        assertEquals(listOf(1080), onlyUnaligned.map { it.quality })
+    }
 }

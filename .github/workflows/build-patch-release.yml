@@ -42,7 +42,15 @@ jobs:
           HONGGUOTV_KEY_ALIAS: ${{ secrets.HONGGUOTV_KEY_ALIAS }}
           HONGGUOTV_KEY_PASSWORD: ${{ secrets.HONGGUOTV_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          VER=$(sed -n 's/.*versionName = .*?: "\([^"]*\)".*/\1/p' kotlin-tv/app/build.gradle.kts)
           ./kotlin-tv/gradlew -p kotlin-tv :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleRelease -PlegacyAudio=false --console=plain
+          mkdir -p dist
+          cp kotlin-tv/app/build/platform/outputs/apk/release/app-arm64-v8a-release.apk "dist/hongguotv-kotlin-${VER}-android6-arm64-v8a.apk"
+          cp kotlin-tv/app/build/platform/outputs/apk/release/app-universal-release.apk "dist/hongguotv-kotlin-${VER}-android6.apk"
+          # Build 32-bit arm32-v7a with vmSafeMode=true to bypass buggy 32-bit ART JIT compiler threads
+          ./kotlin-tv/gradlew -p kotlin-tv :app:assembleRelease -PlegacyAudio=false -PvmSafeMode=true --console=plain
+          cp kotlin-tv/app/build/platform/outputs/apk/release/app-armeabi-v7a-release.apk "dist/hongguotv-kotlin-${VER}-android6-arm32-v7a.apk"
 
       - name: Collect and publish release assets
         env:
@@ -50,17 +58,13 @@ jobs:
         run: |
           set -euo pipefail
           VER=$(sed -n 's/.*versionName = .*?: "\([^"]*\)".*/\1/p' kotlin-tv/app/build.gradle.kts)
-          mkdir -p dist
-          cp kotlin-tv/app/build/platform/outputs/apk/release/app-armeabi-v7a-release.apk "dist/hongguotv-kotlin-${VER}-android6-arm32-v7a.apk"
-          cp kotlin-tv/app/build/platform/outputs/apk/release/app-arm64-v8a-release.apk "dist/hongguotv-kotlin-${VER}-android6-arm64-v8a.apk"
-          cp kotlin-tv/app/build/platform/outputs/apk/release/app-universal-release.apk "dist/hongguotv-kotlin-${VER}-android6.apk"
           (cd dist && sha256sum *.apk > SHA256SUMS)
           ls -lh dist
           TAG="patch-v${VER}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "hongguoTV $VER (HEIC software decode + 32-bit stability patch)" --notes "1. 软件解码 HEIC 封面图 (com.aliyun:libheif)，解决晶晨芯片硬解 400px .heic 封面导致的推荐页绿屏花条。\n2. 静态化 core/app 高频 Regex 实例，降低 32 位 ARM 固件下 ICU RegexPattern GC 释放崩溃风险。"
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (HEIC JNI leak fix + 32-bit stability + A/V sync)" --notes "1. 纯 Kotlin 解析 HEIC 宽高并加锁单线程解码，消除 libheif getInfo JNI 泄漏。\\n2. 32 位 arm32-v7a 启用 vmSafeMode 禁用 ART JIT 避免编译器崩溃。\\n3. 选流降权非 8 对齐 >=1080P 流（有备选则避让花屏，无备选仍保留兜底）。\\n4. 启用全端 AudioTrack 时钟恢复与 80ms/pos-1 音画重同步，优化极米倍速音画同步。"
           fi
 
       - uses: actions/upload-artifact@v4

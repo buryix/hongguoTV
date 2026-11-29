@@ -14,7 +14,6 @@ import android.os.Looper
 import android.util.LruCache
 import android.view.View
 import android.widget.ImageView
-import com.aliyun.libheif.HeifInfo
 import com.aliyun.libheif.HeifNative
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -41,6 +40,115 @@ class ArtworkLoader(context: Context) {
         private const val MAX_PENDING = 24
         private const val MAX_BYTES = 4 * 1024 * 1024
         private val HEIF_BRANDS = setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1")
+        private val HEIF_LOCK = Any()
+
+        private fun u16(bytes: ByteArray, offset: Int): Int =
+            ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
+
+        private fun u32(bytes: ByteArray, offset: Int): Long =
+            ((bytes[offset].toLong() and 0xFFL) shl 24) or
+                ((bytes[offset + 1].toLong() and 0xFFL) shl 16) or
+                ((bytes[offset + 2].toLong() and 0xFFL) shl 8) or
+                (bytes[offset + 3].toLong() and 0xFFL)
+
+        private inline fun scanBoxes(bytes: ByteArray, start: Int, end: Int, block: (String, Int, Int) -> Unit) {
+            var pos = start
+            while (pos + 8 <= end) {
+                var size = u32(bytes, pos)
+                val type = fourcc(bytes, pos + 4)
+                var header = 8
+                if (size == 1L) {
+                    if (pos + 16 > end) break
+                    val hi = u32(bytes, pos + 8)
+                    val lo = u32(bytes, pos + 12)
+                    if (hi != 0L) break
+                    size = lo
+                    header = 16
+                } else if (size == 0L) {
+                    size = (end - pos).toLong()
+                }
+                if (size < header || pos + size > end) break
+                block(type, pos + header, (pos + size).toInt())
+                pos = (pos + size).toInt()
+            }
+        }
+
+        /**
+         * Parses primary HEIF/HEIC dimensions in pure Kotlin (`meta` -> `pitm`/`iprp`/`ipco`/`ipma`)
+         * so we never invoke `HeifNative.getInfo` (whose JNI leaks `GetByteArrayElements` on success).
+         */
+        internal fun parseHeifDimensions(bytes: ByteArray): Pair<Int, Int>? {
+            var primaryId: Long? = null
+            val ispeProps = mutableMapOf<Int, Pair<Int, Int>>()
+            val irotProps = mutableMapOf<Int, Int>()
+            val itemProps = mutableMapOf<Long, List<Int>>()
+            scanBoxes(bytes, 0, bytes.size) { type, start, end ->
+                if (type == "meta" && start + 4 <= end) {
+                    scanBoxes(bytes, start + 4, end) { metaType, mStart, mEnd ->
+                        when (metaType) {
+                            "pitm" -> if (mStart + 6 <= mEnd) {
+                                val version = bytes[mStart].toInt() and 0xFF
+                                primaryId = if (version == 0) u16(bytes, mStart + 4).toLong()
+                                else if (mStart + 8 <= mEnd) u32(bytes, mStart + 4) else null
+                            }
+                            "iprp" -> scanBoxes(bytes, mStart, mEnd) { iprpType, pStart, pEnd ->
+                                when (iprpType) {
+                                    "ipco" -> {
+                                        var propIndex = 1
+                                        scanBoxes(bytes, pStart, pEnd) { propType, bStart, bEnd ->
+                                            if (propType == "ispe" && bStart + 12 <= bEnd) {
+                                                val w = u32(bytes, bStart + 4)
+                                                val h = u32(bytes, bStart + 8)
+                                                if (w in 1L..32768L && h in 1L..32768L) {
+                                                    ispeProps[propIndex] = w.toInt() to h.toInt()
+                                                }
+                                            } else if (propType == "irot" && bStart < bEnd) {
+                                                irotProps[propIndex] = bytes[bStart].toInt() and 0x03
+                                            }
+                                            propIndex++
+                                        }
+                                    }
+                                    "ipma" -> if (pStart + 8 <= pEnd) {
+                                        val version = bytes[pStart].toInt() and 0xFF
+                                        val flags = ((bytes[pStart + 1].toInt() and 0xFF) shl 16) or u16(bytes, pStart + 2)
+                                        val entryCount = u32(bytes, pStart + 4).toInt().coerceAtMost(256)
+                                        var off = pStart + 8
+                                        val wideIndex = (flags and 1) != 0
+                                        for (e in 0 until entryCount) {
+                                            val itemId = if (version < 1) {
+                                                if (off + 2 > pEnd) break
+                                                u16(bytes, off).toLong().also { off += 2 }
+                                            } else {
+                                                if (off + 4 > pEnd) break
+                                                u32(bytes, off).also { off += 4 }
+                                            }
+                                            if (off >= pEnd) break
+                                            val assocCount = bytes[off++].toInt() and 0xFF
+                                            val indices = ArrayList<Int>(assocCount)
+                                            for (a in 0 until assocCount) {
+                                                if (wideIndex) {
+                                                    if (off + 2 > pEnd) break
+                                                    indices += u16(bytes, off) and 0x7FFF
+                                                    off += 2
+                                                } else {
+                                                    if (off >= pEnd) break
+                                                    indices += bytes[off++].toInt() and 0x7F
+                                                }
+                                            }
+                                            itemProps[itemId] = indices
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val linked = primaryId?.let { itemProps[it] }.orEmpty()
+            val dims = linked.firstNotNullOfOrNull { ispeProps[it] } ?: ispeProps.values.firstOrNull() ?: return null
+            val rot = linked.firstNotNullOfOrNull { irotProps[it] } ?: 0
+            return if (rot == 1 || rot == 3) dims.second to dims.first else dims
+        }
 
         private fun fourcc(bytes: ByteArray, offset: Int): String =
             String(bytes, offset, 4, Charsets.US_ASCII)
@@ -501,11 +609,7 @@ class ArtworkLoader(context: Context) {
 
     private fun decodeHeifSoftware(bytes: ByteArray, job: Job): Bitmap? {
         return try {
-            val info = HeifInfo()
-            if (!HeifNative.getInfo(info, bytes.size.toLong(), bytes)) return null
-            val first = info.frameList.firstOrNull() ?: return null
-            val outW = first.width
-            val outH = first.height
+            val (outW, outH) = parseHeifDimensions(bytes) ?: return null
             if (outW !in 1..4096 || outH !in 1..4096) return null
             if (outW.toLong() * outH > (if (lowRam) 2 else 4) * 1024 * 1024) return null
             val targetScale =
@@ -520,7 +624,9 @@ class ArtworkLoader(context: Context) {
             val decoded = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             val ok =
                 try {
-                    HeifNative.toRgba(bytes.size.toLong(), bytes, decoded)
+                    synchronized(HEIF_LOCK) {
+                        if (job.cancelled) false else HeifNative.toRgba(bytes.size.toLong(), bytes, decoded)
+                    }
                 } catch (problem: Throwable) {
                     decoded.recycle()
                     throw problem

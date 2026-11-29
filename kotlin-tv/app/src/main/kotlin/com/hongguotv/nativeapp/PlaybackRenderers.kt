@@ -149,9 +149,7 @@ private class PlaybackRenderers(
                 .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
                 .setEventHandler(eventHandler)
                 .setEventListener(eventListener)
-                .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
-                // Shed disposable frames before codec work when video falls behind audio.
-                .experimentalSetLateThresholdToDropDecoderInputUs(50_000),
+                .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),
             diagnostics,
             videoDecoderMode,
         )

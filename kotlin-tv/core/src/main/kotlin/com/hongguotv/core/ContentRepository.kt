@@ -129,10 +129,15 @@ class StreamLadder(val renditions: List<Rendition>) {
     private val better =
         compareBy<Rendition> { it.quality }.thenBy { if (it.codec in AVC_LABELS) 1 else 0 }
 
+    // Prefer >=1080p streams whose dimensions are 8-pixel aligned (avoiding Amlogic scrambled strides
+    // on odd sizes like 1924x1080), while NEVER removing unaligned tiers when no aligned sibling exists.
+    private val hardwarePreferred =
+        compareBy<Rendition> { if (isHardwareFriendlySize(it)) 1 else 0 }.thenComparing(better)
+
     fun select(maxQuality: Int, supported: (Rendition) -> Boolean = { true }): Rendition? {
         val pool = renditions.filter(supported).ifEmpty { renditions }
-        return pool.filter { it.quality in 1..maxQuality }.maxWithOrNull(better)
-            ?: pool.filter { it.quality <= 0 }.maxWithOrNull(better)
+        return pool.filter { it.quality in 1..maxQuality }.maxWithOrNull(hardwarePreferred)
+            ?: pool.filter { it.quality <= 0 }.maxWithOrNull(hardwarePreferred)
             ?: pool.minWithOrNull(better)
     }
 
@@ -142,11 +147,18 @@ class StreamLadder(val renditions: List<Rendition>) {
         supported: (Rendition) -> Boolean = { true },
     ): List<Rendition> {
         return renditions.filter { it.quality <= maxQuality && supported(it) }
-            .sortedWith(better.reversed())
+            .sortedWith(hardwarePreferred.reversed())
     }
 
     companion object {
         private val AVC_LABELS = setOf("h264", "avc", "avc1", "avc3")
+
+        private fun isHardwareFriendlySize(r: Rendition): Boolean {
+            val w = r.width ?: return true
+            val h = r.height ?: return true
+            if (w <= 0 || h <= 0) return true
+            return maxOf(w, h) < 1080 || (w % 8 == 0 && h % 8 == 0)
+        }
     }
 }
 

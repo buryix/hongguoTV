@@ -4,9 +4,12 @@ package com.hongguotv.nativeapp
 // 首页试播的数据与播放器适配：将内容接口和 Media3 播放实现接入试播组件。
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import androidx.media3.common.*
 import androidx.media3.exoplayer.*
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
 import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -533,9 +536,33 @@ internal class Media3TrialPlayback(
             true,
         )
         player.setHandleAudioBecomingNoisy(true)
-        player.addAnalyticsListener(PlaybackAudioRecovery(player) {
+        player.addAnalyticsListener(PlaybackAudioRecovery(player, enabled = true) {
             activeId != null && player.currentMediaItem?.mediaId == activeId
         })
+        val feedHandler = Handler(Looper.getMainLooper())
+        val syncGuard = PlaybackSyncGuard(resyncThresholdUs = 80_000, minFrames = 60, cooldownMs = 20_000)
+        player.addAnalyticsListener(
+            object : AnalyticsListener {
+                override fun onVideoFrameProcessingOffset(
+                    eventTime: AnalyticsListener.EventTime,
+                    totalProcessingOffsetUs: Long,
+                    frameCount: Int,
+                ) {
+                    val window = syncGuard.offer(totalProcessingOffsetUs, frameCount, player.isPlaying) ?: return
+                    if (window.resync) {
+                        feedHandler.post {
+                            if (activeId != null && player.currentMediaItem?.mediaId == activeId && player.isPlaying) {
+                                android.util.Log.w(
+                                    "HGPlayback",
+                                    "Feed resync after A/V drift ${window.averageUs / 1000}ms",
+                                )
+                                player.seekTo((player.currentPosition - 1).coerceAtLeast(0))
+                            }
+                        }
+                    }
+                }
+            }
+        )
         player.addAnalyticsListener(SoftwareVideoFallback(player, diagnostics) {
             if (activeId != null && player.currentMediaItem?.mediaId == activeId) onSoftwareOverload?.invoke()
         })
