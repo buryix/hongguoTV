@@ -20,6 +20,30 @@ import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 
 @UnstableApi
+internal fun isMstarVideoDecoderName(name: String): Boolean =
+    name.startsWith("OMX.MS.", ignoreCase = true)
+
+internal fun useMstarAsyncQueueing(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
+    sdk > 22 && mstarDecoderPresent
+
+internal fun useLateDecoderInputDrop(mstarDecoderPresent: Boolean): Boolean =
+    !mstarDecoderPresent
+
+internal fun useExtendedAudioBuffer(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
+    sdk <= 22 || mstarDecoderPresent
+
+@UnstableApi
+private val hasMstarVideoDecoder: Boolean by lazy {
+    runCatching {
+        MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, false, false).any {
+            isMstarVideoDecoderName(it.name)
+        } || MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H264, false, false).any {
+            isMstarVideoDecoderName(it.name)
+        }
+    }.getOrDefault(false)
+}
+
+@UnstableApi
 internal fun playbackRenderers(
     context: Context,
     diagnostics: PlaybackDiagnostics? = null,
@@ -30,6 +54,11 @@ internal fun playbackRenderers(
         .setExtensionRendererMode(
             audioExtensionRendererMode(Build.VERSION.SDK_INT, BuildConfig.LEGACY_AUDIO)
         )
+        .apply {
+            if (useMstarAsyncQueueing(Build.VERSION.SDK_INT, hasMstarVideoDecoder)) {
+                forceEnableMediaCodecAsynchronousQueueing()
+            }
+        }
 
 internal fun <T> orderVideoDecoders(
     candidates: List<T>,
@@ -82,7 +111,9 @@ private class PlaybackVideoRenderer(
         val canUseDecoder = supportsSoftwareFormat(codecInfo, newFormat) ||
             (mode != VideoDecoderMode.SOFTWARE_ONLY && (codecInfo.isFormatSupported(newFormat) ||
                 (mode == VideoDecoderMode.COMPATIBLE_HARDWARE && supportsHevcWithoutLevel(codecInfo, newFormat))))
-        if (!canUseDecoder || initializedMode != null && initializedMode != mode) {
+        if (isMstarVideoDecoderName(codecInfo.name) ||
+            !canUseDecoder || initializedMode != null && initializedMode != mode
+        ) {
             return DecoderReuseEvaluation(
                 codecInfo.name,
                 oldFormat,
@@ -141,29 +172,32 @@ private class PlaybackRenderers(
             if (videoDecoderMode() == VideoDecoderMode.SOFTWARE_ONLY) candidates.filter { it.softwareOnly } else candidates
         }
         // The only bundled extension is the Android 5 audio renderer.
+        val builder = MediaCodecVideoRenderer.Builder(context)
+            .setCodecAdapterFactory(codecAdapterFactory)
+            .setMediaCodecSelector(videoSelector)
+            .setEnableDecoderFallback(enableDecoderFallback)
+            .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+            .setEventHandler(eventHandler)
+            .setEventListener(eventListener)
+            .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+        if (useLateDecoderInputDrop(hasMstarVideoDecoder)) {
+            // Shed disposable frames before codec work when video falls behind audio.
+            builder.experimentalSetLateThresholdToDropDecoderInputUs(50_000)
+        }
         out += PlaybackVideoRenderer(
-            MediaCodecVideoRenderer.Builder(context)
-                .setCodecAdapterFactory(codecAdapterFactory)
-                .setMediaCodecSelector(videoSelector)
-                .setEnableDecoderFallback(enableDecoderFallback)
-                .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
-                .setEventHandler(eventHandler)
-                .setEventListener(eventListener)
-                .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
-                // Shed disposable frames before codec work when video falls behind audio.
-                .experimentalSetLateThresholdToDropDecoderInputUs(50_000),
+            builder,
             diagnostics,
             videoDecoderMode,
         )
     }
 
-    /** Keep PCM available to AudioFlinger through brief playback-thread stalls on Android 5. */
+    /** Keep PCM available to AudioFlinger through brief playback-thread stalls on Android 5 and MStar TVs. */
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink? {
-        if (Build.VERSION.SDK_INT > 22) {
+        if (!useExtendedAudioBuffer(Build.VERSION.SDK_INT, hasMstarVideoDecoder)) {
             return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
         }
         return DefaultAudioSink.Builder(context)

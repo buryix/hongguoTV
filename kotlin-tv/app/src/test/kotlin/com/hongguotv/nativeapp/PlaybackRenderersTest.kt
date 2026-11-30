@@ -2,6 +2,8 @@ package com.hongguotv.nativeapp
 
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @androidx.media3.common.util.UnstableApi
@@ -66,5 +68,23 @@ class PlaybackRenderersTest {
                 else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             assertEquals(expected, audioExtensionRendererMode(sdk, true))
         }
+    }
+
+    @Test fun mstarCompatibilityAppliesOnlyToMstarDecoders() {
+        assertTrue(isMstarVideoDecoderName("OMX.MS.HEVC.Decoder"))
+        assertTrue(isMstarVideoDecoderName("omx.ms.avc.decoder"))
+        assertFalse(isMstarVideoDecoderName("OMX.amlogic.hevc.decoder.awesome2"))
+        assertFalse(isMstarVideoDecoderName("OMX.google.hevc.decoder"))
+
+        assertTrue(useMstarAsyncQueueing(26, mstarDecoderPresent = true))
+        assertFalse(useMstarAsyncQueueing(26, mstarDecoderPresent = false))
+        assertFalse(useMstarAsyncQueueing(22, mstarDecoderPresent = true))
+
+        assertFalse(useLateDecoderInputDrop(mstarDecoderPresent = true))
+        assertTrue(useLateDecoderInputDrop(mstarDecoderPresent = false))
+
+        assertTrue(useExtendedAudioBuffer(26, mstarDecoderPresent = true))
+        assertFalse(useExtendedAudioBuffer(26, mstarDecoderPresent = false))
+        assertTrue(useExtendedAudioBuffer(22, mstarDecoderPresent = false))
     }
 }
