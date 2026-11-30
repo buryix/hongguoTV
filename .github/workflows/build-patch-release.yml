@@ -64,7 +64,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar speed A/V sync & cross-episode drift)" --notes "1. 为 MStar (OMX.MS.*) 设备启用 Media3 异步解码队列，解除硬解同步阻塞与音频喂流卡顿。\n2. 针对 MStar 关闭解码前端 50ms 提前丢帧保护并配置 650ms AudioTrack PCM 缓冲，修复原速与 1.5x 倍速音画漂移及掉帧。\n3. 禁用 OMX.MS.* 跨集无重置复用，彻底消除自动连播下一集后停止丢帧导致的持续音画滞后；晶晨 32 位盒子路径保持零改动。"
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar black flash on episode switch)" --notes "1. 恢复 MStar (OMX.MS.*) 跨集同编码硬解复用，结合 PlayerView 末帧保留消除手动与自动切换集数时的瞬间黑屏。\n2. 针对 MStar 在无缝自动连播进下一集时触发 0/1ms 微复位，避免沿用解码器后停止按倍速丢帧导致音画漂移。\n3. 保留 MStar 异步解码队列、关闭前端提前丢帧及 650ms PCM 缓冲；晶晨 32 位盒子路径保持零改动。"
           fi
 
       - uses: actions/upload-artifact@v4

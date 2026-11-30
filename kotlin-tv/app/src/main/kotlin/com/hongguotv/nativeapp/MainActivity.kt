@@ -3343,6 +3343,13 @@ class MainActivity : Activity() {
                                     playbackStarted = android.os.SystemClock.elapsedRealtime()
                                     firstReady = true
                                     firstFrame = true
+                                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
+                                        shouldResetPositionOnAutoTransition(Build.VERSION.SDK_INT, hasMstarVideoDecoder())
+                                    ) {
+                                        // MStar async OMX.MS.* leaves VideoFrameReleaseControl stuck without dropping
+                                        // frames after a seamless queue auto-transition unless an explicit seek resets it.
+                                        p.seekTo(if (p.currentPosition > 0L) 0L else 1L)
+                                    }
                                 }
                             }
                             if (active()) syncMediaSession()

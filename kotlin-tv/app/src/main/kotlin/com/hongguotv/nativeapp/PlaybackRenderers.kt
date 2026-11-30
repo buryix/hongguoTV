@@ -31,11 +31,14 @@ internal fun useLateDecoderInputDrop(mstarDecoderPresent: Boolean): Boolean =
 internal fun useExtendedAudioBuffer(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
     sdk <= 22 || mstarDecoderPresent
 
+internal fun shouldResetPositionOnAutoTransition(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
+    sdk > 22 && mstarDecoderPresent
+
 @Volatile
 private var cachedMstarVideoDecoder: Boolean? = null
 
 @UnstableApi
-private fun hasMstarVideoDecoder(): Boolean =
+internal fun hasMstarVideoDecoder(): Boolean =
     cachedMstarVideoDecoder ?: runCatching {
         MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, false, false).any {
             isMstarVideoDecoderName(it.name)
@@ -112,9 +115,7 @@ private class PlaybackVideoRenderer(
         val canUseDecoder = supportsSoftwareFormat(codecInfo, newFormat) ||
             (mode != VideoDecoderMode.SOFTWARE_ONLY && (codecInfo.isFormatSupported(newFormat) ||
                 (mode == VideoDecoderMode.COMPATIBLE_HARDWARE && supportsHevcWithoutLevel(codecInfo, newFormat))))
-        if (isMstarVideoDecoderName(codecInfo.name) ||
-            !canUseDecoder || initializedMode != null && initializedMode != mode
-        ) {
+        if (!canUseDecoder || initializedMode != null && initializedMode != mode) {
             return DecoderReuseEvaluation(
                 codecInfo.name,
                 oldFormat,

@@ -86,5 +86,9 @@ class PlaybackRenderersTest {
         assertTrue(useExtendedAudioBuffer(26, mstarDecoderPresent = true))
         assertFalse(useExtendedAudioBuffer(26, mstarDecoderPresent = false))
         assertTrue(useExtendedAudioBuffer(22, mstarDecoderPresent = false))
+
+        assertTrue(shouldResetPositionOnAutoTransition(26, mstarDecoderPresent = true))
+        assertFalse(shouldResetPositionOnAutoTransition(26, mstarDecoderPresent = false))
+        assertFalse(shouldResetPositionOnAutoTransition(22, mstarDecoderPresent = true))
     }
 }
