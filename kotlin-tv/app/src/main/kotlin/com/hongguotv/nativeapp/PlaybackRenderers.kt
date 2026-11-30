@@ -19,7 +19,6 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 
-@UnstableApi
 internal fun isMstarVideoDecoderName(name: String): Boolean =
     name.startsWith("OMX.MS.", ignoreCase = true)
 
@@ -32,16 +31,18 @@ internal fun useLateDecoderInputDrop(mstarDecoderPresent: Boolean): Boolean =
 internal fun useExtendedAudioBuffer(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
     sdk <= 22 || mstarDecoderPresent
 
+@Volatile
+private var cachedMstarVideoDecoder: Boolean? = null
+
 @UnstableApi
-private val hasMstarVideoDecoder: Boolean by lazy {
-    runCatching {
+private fun hasMstarVideoDecoder(): Boolean =
+    cachedMstarVideoDecoder ?: runCatching {
         MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, false, false).any {
             isMstarVideoDecoderName(it.name)
         } || MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H264, false, false).any {
             isMstarVideoDecoderName(it.name)
         }
-    }.getOrDefault(false)
-}
+    }.getOrDefault(false).also { cachedMstarVideoDecoder = it }
 
 @UnstableApi
 internal fun playbackRenderers(
@@ -55,7 +56,7 @@ internal fun playbackRenderers(
             audioExtensionRendererMode(Build.VERSION.SDK_INT, BuildConfig.LEGACY_AUDIO)
         )
         .apply {
-            if (useMstarAsyncQueueing(Build.VERSION.SDK_INT, hasMstarVideoDecoder)) {
+            if (useMstarAsyncQueueing(Build.VERSION.SDK_INT, hasMstarVideoDecoder())) {
                 forceEnableMediaCodecAsynchronousQueueing()
             }
         }
@@ -180,7 +181,7 @@ private class PlaybackRenderers(
             .setEventHandler(eventHandler)
             .setEventListener(eventListener)
             .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
-        if (useLateDecoderInputDrop(hasMstarVideoDecoder)) {
+        if (useLateDecoderInputDrop(hasMstarVideoDecoder())) {
             // Shed disposable frames before codec work when video falls behind audio.
             builder.experimentalSetLateThresholdToDropDecoderInputUs(50_000)
         }
@@ -197,7 +198,7 @@ private class PlaybackRenderers(
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink? {
-        if (!useExtendedAudioBuffer(Build.VERSION.SDK_INT, hasMstarVideoDecoder)) {
+        if (!useExtendedAudioBuffer(Build.VERSION.SDK_INT, hasMstarVideoDecoder())) {
             return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
         }
         return DefaultAudioSink.Builder(context)
