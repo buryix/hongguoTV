@@ -64,7 +64,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar black flash on episode switch)" --notes "1. 恢复 MStar (OMX.MS.*) 跨集同编码硬解复用，结合 PlayerView 末帧保留消除手动与自动切换集数时的瞬间黑屏。\n2. 针对 MStar 在无缝自动连播进下一集时触发 0/1ms 微复位，避免沿用解码器后停止按倍速丢帧导致音画漂移。\n3. 保留 MStar 异步解码队列、关闭前端提前丢帧及 650ms PCM 缓冲；晶晨 32 位盒子路径保持零改动。"
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar black flash and speed frame drops)" --notes "1. 恢复 MStar (OMX.MS.*) 每次切集重建硬解器，彻底消除跨集复用导致 1.0x/1.5x 掉帧至 15fps 与音画时间戳倒置问题。\n2. 在 MStar Android 7+ (API 24+) 启用「末帧截图覆盖 + 离屏重建硬解器 + 像素就绪后撤除」机制，覆盖手动切集与播完自动连播，做到切集零黑屏。\n3. 保留 MStar 异步解码队列、关闭前端提前丢帧及 650ms PCM 缓冲；晶晨 32 位盒子路径保持零改动。"
           fi
 
       - uses: actions/upload-artifact@v4

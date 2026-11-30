@@ -445,6 +445,9 @@ class MainActivity : Activity() {
     private var synopsisExpanded = false
     private var player: ExoPlayer? = null
     private var playerDiagnostics: PlaybackDiagnostics? = null
+    private var frameHoldOverlay: android.widget.ImageView? = null
+    private fun useMstarHoldTransition(): Boolean =
+        useMstarHoldTransition(Build.VERSION.SDK_INT, hasMstarVideoDecoder())
     private val playbackSafety by lazy { PlaybackSafetyPolicy.from(this) { library.autoQualityDowngrade } }
     private val decoderRecovery = PlaybackDecoderRecovery()
     private val qualityRecovery = PlaybackQualityRecovery { library.autoQualityDowngrade }
@@ -3021,6 +3024,68 @@ class MainActivity : Activity() {
         favoriteMonitor.stop()
         releaseCatalogViews()
         if (reuse) {
+            if (useMstarHoldTransition()) {
+                val snapTicket = generation
+                captureHoldFrame {
+                    if (generation == snapTicket && screen == "player") {
+                        continuePlayEpisode(
+                            index, position, autoplay, recovering, autoDowngrade, automaticNext, recreateView,
+                            keepOverlayHidden, restoreControls, restoreControlTag, data, playbackStarted,
+                            keepRecoveryStatus, reuse, selectedIndex, requestedId, requestedQuality,
+                            maxQuality, prepareKey, failureScope, selectedDecoderMode, pending, prefetched, claimedHttp,
+                        )
+                    }
+                }
+                return
+            }
+            continuePlayEpisode(
+                index, position, autoplay, recovering, autoDowngrade, automaticNext, recreateView,
+                keepOverlayHidden, restoreControls, restoreControlTag, data, playbackStarted,
+                keepRecoveryStatus, reuse, selectedIndex, requestedId, requestedQuality,
+                maxQuality, prepareKey, failureScope, selectedDecoderMode, pending, prefetched, claimedHttp,
+            )
+            return
+        }
+        continuePlayEpisode(
+            index, position, autoplay, recovering, autoDowngrade, automaticNext, recreateView,
+            keepOverlayHidden, restoreControls, restoreControlTag, data, playbackStarted,
+            keepRecoveryStatus, reuse, selectedIndex, requestedId, requestedQuality,
+            maxQuality, prepareKey, failureScope, selectedDecoderMode, pending, prefetched, claimedHttp,
+        )
+    }
+
+    private fun continuePlayEpisode(
+        index: Int,
+        position: Long,
+        autoplay: Boolean,
+        recovering: Boolean,
+        autoDowngrade: Boolean,
+        automaticNext: Boolean,
+        recreateView: Boolean,
+        keepOverlayHidden: Boolean,
+        restoreControls: Boolean,
+        restoreControlTag: Any?,
+        data: Detail,
+        initialPlaybackStarted: Long,
+        keepRecoveryStatus: Boolean,
+        reuse: Boolean,
+        selectedIndex: Int,
+        requestedId: String,
+        requestedQuality: Int,
+        maxQuality: Int,
+        prepareKey: String,
+        failureScope: String,
+        selectedDecoderMode: VideoDecoderMode,
+        pending: PendingEpisodePreparation?,
+        prefetched: OpenedStream?,
+        claimedHttp: okhttp3.OkHttpClient?,
+    ) {
+        var playbackStarted = initialPlaybackStarted
+        if (reuse) {
+            if (useMstarHoldTransition()) {
+                playerView?.player = null
+                player?.clearVideoSurface()
+            }
             cancelRecovery()
             cancelPrefetchState(keepPrepared = pending != null)
             tvTools.close()
@@ -3090,11 +3155,17 @@ class MainActivity : Activity() {
                     resizeMode = frameResizeMode()
                     isFocusable = false
                     setKeepContentOnPlayerReset(true)
-                    setShutterBackgroundColor(Color.BLACK)
+                    setShutterBackgroundColor(if (useMstarHoldTransition()) Color.TRANSPARENT else Color.BLACK)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 }
             playerView = view
             root.addView(view, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            if (useMstarHoldTransition()) {
+                frameHoldOverlay = android.widget.ImageView(this).apply {
+                    scaleType = android.widget.ImageView.ScaleType.FIT_XY
+                    visibility = View.GONE
+                }.also { root.addView(it, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)) }
+            }
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyVideoRotation() }
             view.post { if (playerView === view) applyVideoRotation() }
             persistentBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -3247,6 +3318,9 @@ class MainActivity : Activity() {
                         override fun onPlaybackStateChanged(state: Int) {
                             if (!active()) return
                             if (state == Player.STATE_READY) {
+                                if (useMstarHoldTransition() && playerView?.player !== p) {
+                                    playerView?.player = p
+                                }
                                 if (!p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                                     playerFailure(
                                         PlaybackException(
@@ -3295,6 +3369,11 @@ class MainActivity : Activity() {
                         }
 
                         override fun onRenderedFirstFrame() {
+                            if (frameHoldOverlay?.visibility == View.VISIBLE) {
+                                waitSurfaceNonBlackAndClearHold(p, episodeIndex, 0)
+                            } else {
+                                clearHoldFrame()
+                            }
                             if (active() && firstFrame) {
                                 firstFrame = false
                                 playbackFirstFrame()
@@ -3343,13 +3422,6 @@ class MainActivity : Activity() {
                                     playbackStarted = android.os.SystemClock.elapsedRealtime()
                                     firstReady = true
                                     firstFrame = true
-                                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
-                                        shouldResetPositionOnAutoTransition(Build.VERSION.SDK_INT, hasMstarVideoDecoder())
-                                    ) {
-                                        // MStar async OMX.MS.* leaves VideoFrameReleaseControl stuck without dropping
-                                        // frames after a seamless queue auto-transition unless an explicit seek resets it.
-                                        p.seekTo(if (p.currentPosition > 0L) 0L else 1L)
-                                    }
                                 }
                             }
                             if (active()) syncMediaSession()
@@ -3556,6 +3628,7 @@ class MainActivity : Activity() {
             )
 
     private fun queuePreparedEpisode(key: String) {
+        if (useMstarHoldTransition()) return
         val p = player ?: return
         val data = detail ?: return
         val next = episodeIndex + 1
@@ -4303,6 +4376,10 @@ class MainActivity : Activity() {
             attemptRelayPlayback(retryPosition, retryAutoplay)
             return
         }
+        if (playerView?.player == null && player != null) {
+            playerView?.player = player
+        }
+        clearHoldFrame()
         playError = true
         player?.pause()
         progressBar.visibility = View.GONE
@@ -4413,6 +4490,7 @@ class MainActivity : Activity() {
         video = null
         waitingForFirstFrame = false
         recoveryDisplayActive = false
+        clearHoldFrame()
         playError = true
         progressBar.visibility = View.GONE
         playbackText.text = "$lastPlaybackFailure\n恢复已取消，观看位置已保留。"
@@ -4627,6 +4705,7 @@ class MainActivity : Activity() {
             params.width=canvas.width; params.height=canvas.height; params.gravity=Gravity.CENTER; view.layoutParams=params
         }
         view.rotation=library.videoRotation.toFloat()
+        frameHoldOverlay?.rotation=library.videoRotation.toFloat()
     }
     private fun showRotationPicker(anchor: TextView) {
         tvTools.choose("画面旋转 · 仅旋转视频",VideoRotation.options.map { "${it}°" },anchor,{ index ->
@@ -5042,6 +5121,134 @@ class MainActivity : Activity() {
         } })
     }
 
+    private fun captureHoldFrame(onReady: () -> Unit) {
+        val overlay = frameHoldOverlay ?: return onReady()
+        if (overlay.visibility == View.VISIBLE) {
+            onReady()
+            return
+        }
+        val pv = playerView ?: return onReady()
+        val sv = pv.videoSurfaceView ?: return onReady()
+        if (sv is TextureView) {
+            val bmp = sv.bitmap
+            if (bmp != null) {
+                overlay.layoutParams = FrameLayout.LayoutParams(sv.width, sv.height, Gravity.CENTER)
+                overlay.rotation = library.videoRotation.toFloat()
+                overlay.setImageBitmap(bmp)
+                overlay.visibility = View.VISIBLE
+            }
+            onReady()
+            return
+        }
+        if (sv is android.view.SurfaceView && Build.VERSION.SDK_INT >= 24 && sv.width > 0 && sv.height > 0 && sv.holder.surface.isValid) {
+            val targetW = sv.width
+            val targetH = sv.height
+            val w = (targetW / 2).coerceAtLeast(1)
+            val h = (targetH / 2).coerceAtLeast(1)
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            var done = false
+            val finish = {
+                if (!done) {
+                    done = true
+                    onReady()
+                }
+            }
+            val copyThread = android.os.HandlerThread("PixelCopyHold").apply { start() }
+            val copyHandler = Handler(copyThread.looper)
+            val timeoutRun = Runnable {
+                copyThread.quitSafely()
+                finish()
+            }
+            main.postDelayed(timeoutRun, 350L)
+            runCatching {
+                android.view.PixelCopy.request(sv, bmp, { res ->
+                    copyThread.quitSafely()
+                    main.post {
+                        main.removeCallbacks(timeoutRun)
+                        if (!done && res == android.view.PixelCopy.SUCCESS && frameHoldOverlay === overlay) {
+                            overlay.layoutParams = FrameLayout.LayoutParams(targetW, targetH, Gravity.CENTER)
+                            overlay.rotation = library.videoRotation.toFloat()
+                            overlay.setImageBitmap(bmp)
+                            overlay.visibility = View.VISIBLE
+                            overlay.postOnAnimation { overlay.postOnAnimation { finish() } }
+                            return@post
+                        } else {
+                            bmp.recycle()
+                        }
+                        finish()
+                    }
+                }, copyHandler)
+            }.onFailure {
+                main.removeCallbacks(timeoutRun)
+                copyThread.quitSafely()
+                bmp.recycle()
+                finish()
+            }
+            return
+        }
+        onReady()
+    }
+
+    private fun waitSurfaceNonBlackAndClearHold(
+        p: ExoPlayer,
+        epIndex: Int,
+        attempt: Int,
+    ) {
+        val delay = if (attempt == 0) 120L else 60L
+        main.postDelayed({
+            if (player !== p || episodeIndex != epIndex || frameHoldOverlay?.visibility != View.VISIBLE) return@postDelayed
+            val sv = playerView?.videoSurfaceView
+            if (attempt >= 8 || sv !is android.view.SurfaceView || Build.VERSION.SDK_INT < 24 ||
+                sv.width <= 0 || sv.height <= 0 || !sv.holder.surface.isValid
+            ) {
+                clearHoldFrame()
+                return@postDelayed
+            }
+            val bmp = android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888)
+            val ht = android.os.HandlerThread("PixelProbe").apply { start() }
+            runCatching {
+                android.view.PixelCopy.request(sv, bmp, { res ->
+                    ht.quitSafely()
+                    var maxRgb = 0
+                    if (res == android.view.PixelCopy.SUCCESS) {
+                        for (y in listOf(4, 9, 13)) {
+                            for (x in listOf(8, 16, 24)) {
+                                val c = bmp.getPixel(x, y)
+                                maxRgb = maxOf(
+                                    maxRgb,
+                                    android.graphics.Color.red(c),
+                                    android.graphics.Color.green(c),
+                                    android.graphics.Color.blue(c),
+                                )
+                            }
+                        }
+                    }
+                    bmp.recycle()
+                    main.post {
+                        if (player !== p || episodeIndex != epIndex || frameHoldOverlay?.visibility != View.VISIBLE) return@post
+                        if (res == android.view.PixelCopy.SUCCESS && maxRgb <= 8 && attempt < 7) {
+                            waitSurfaceNonBlackAndClearHold(p, epIndex, attempt + 1)
+                        } else {
+                            clearHoldFrame()
+                        }
+                    }
+                }, Handler(ht.looper))
+            }.onFailure {
+                ht.quitSafely()
+                bmp.recycle()
+                clearHoldFrame()
+            }
+        }, delay)
+    }
+
+    private fun clearHoldFrame() {
+        val overlay = frameHoldOverlay ?: return
+        overlay.visibility = View.GONE
+        val d = overlay.drawable as? android.graphics.drawable.BitmapDrawable
+        overlay.setImageDrawable(null)
+        d?.bitmap?.recycle()
+    }
+
     private fun releasePlayer(keepPrepared: Boolean = false) {
         cancelNextSeason()
         social.reset()
@@ -5076,6 +5283,8 @@ class MainActivity : Activity() {
         video?.close()
         video = null
         playerDiagnostics = null
+        clearHoldFrame()
+        frameHoldOverlay = null
         playbackReady = false
         transportPlay = null
         sleepButton = null
