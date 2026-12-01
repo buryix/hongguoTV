@@ -3621,6 +3621,7 @@ class MainActivity : Activity() {
             )
 
     private fun queuePreparedEpisode(key: String) {
+        if (useMstarHoldTransition()) return
         val p = player ?: return
         val data = detail ?: return
         val next = episodeIndex + 1
@@ -5183,7 +5184,7 @@ class MainActivity : Activity() {
         epIndex: Int,
         attempt: Int,
     ) {
-        val delay = if (attempt == 0) 120L else 60L
+        val delay = if (attempt == 0) 220L else 60L
         main.postDelayed({
             if (player !== p || episodeIndex != epIndex || frameHoldOverlay?.visibility != View.VISIBLE) return@postDelayed
             val sv = playerView?.videoSurfaceView

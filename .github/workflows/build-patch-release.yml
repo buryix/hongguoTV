@@ -64,7 +64,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar portrait/1.0x/1.5x stutter, switch freeze, and auto-next pause)" --notes "1. 关闭 MStar 上拉偏音画时钟的 650ms PCM 大缓冲与额外异步解码线程，修复竖屏 (1080×1920) 与非标准宽屏 (1924×1080) 在 1.0×/1.5× 下半数丢帧卡成 15fps 的问题。\n2. 对 MStar (OMX.MS.*) 切集改为同规格原地 FLUSH/RECONFIGURATION 复用并恢复无缝自动连播队列，移除导致竖屏首帧死锁的解绑重绑 Surface 操作，消除切集报错、1 秒停顿与闪黑屏。\n3. 晶晨 32 位盒子路径保持零改动。"
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar 1.0x/1.5x frame drops and portrait stability)" --notes "1. 恢复 MStar (OMX.MS.*) 异步解码队列并启用输入端 50ms 提前丢帧保护，同时保持关闭 650ms PCM 大缓冲，解决横屏与竖屏在 1.0× 原速和 1.5× 倍速下的抽帧与掉帧问题。\n2. 恢复 MStar 切集干净重建硬解器，彻底消除跨集 flush 复用导致 1.0× 偶发跌至 15fps 的暗病；保留不解绑 SurfaceView 的末帧截图遮罩过渡，兼顾竖屏零死锁与切集防闪黑。\n3. 晶晨 32 位盒子路径保持零改动。"
           fi
 
       - uses: actions/upload-artifact@v4
