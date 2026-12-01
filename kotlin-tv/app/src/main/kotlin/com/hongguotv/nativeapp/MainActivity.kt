@@ -3082,10 +3082,6 @@ class MainActivity : Activity() {
     ) {
         var playbackStarted = initialPlaybackStarted
         if (reuse) {
-            if (useMstarHoldTransition()) {
-                playerView?.player = null
-                player?.clearVideoSurface()
-            }
             cancelRecovery()
             cancelPrefetchState(keepPrepared = pending != null)
             tvTools.close()
@@ -3318,9 +3314,6 @@ class MainActivity : Activity() {
                         override fun onPlaybackStateChanged(state: Int) {
                             if (!active()) return
                             if (state == Player.STATE_READY) {
-                                if (useMstarHoldTransition() && playerView?.player !== p) {
-                                    playerView?.player = p
-                                }
                                 if (!p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                                     playerFailure(
                                         PlaybackException(
@@ -3628,7 +3621,6 @@ class MainActivity : Activity() {
             )
 
     private fun queuePreparedEpisode(key: String) {
-        if (useMstarHoldTransition()) return
         val p = player ?: return
         val data = detail ?: return
         val next = episodeIndex + 1
@@ -4375,9 +4367,6 @@ class MainActivity : Activity() {
             relayAttempted = true
             attemptRelayPlayback(retryPosition, retryAutoplay)
             return
-        }
-        if (playerView?.player == null && player != null) {
-            playerView?.player = player
         }
         clearHoldFrame()
         playError = true

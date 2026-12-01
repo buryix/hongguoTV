@@ -76,19 +76,60 @@ class PlaybackRenderersTest {
         assertFalse(isMstarVideoDecoderName("OMX.amlogic.hevc.decoder.awesome2"))
         assertFalse(isMstarVideoDecoderName("OMX.google.hevc.decoder"))
 
-        assertTrue(useMstarAsyncQueueing(26, mstarDecoderPresent = true))
+        assertFalse(useMstarAsyncQueueing(26, mstarDecoderPresent = true))
         assertFalse(useMstarAsyncQueueing(26, mstarDecoderPresent = false))
         assertFalse(useMstarAsyncQueueing(22, mstarDecoderPresent = true))
 
         assertFalse(useLateDecoderInputDrop(mstarDecoderPresent = true))
         assertTrue(useLateDecoderInputDrop(mstarDecoderPresent = false))
 
-        assertTrue(useExtendedAudioBuffer(26, mstarDecoderPresent = true))
+        assertFalse(useExtendedAudioBuffer(26, mstarDecoderPresent = true))
         assertFalse(useExtendedAudioBuffer(26, mstarDecoderPresent = false))
         assertTrue(useExtendedAudioBuffer(22, mstarDecoderPresent = false))
 
         assertTrue(useMstarHoldTransition(26, mstarDecoderPresent = true))
         assertFalse(useMstarHoldTransition(26, mstarDecoderPresent = false))
         assertFalse(useMstarHoldTransition(22, mstarDecoderPresent = true))
+
+        assertEquals(
+            androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_YES_WITH_FLUSH to 0,
+            mstarCodecReuseDecision(
+                "OMX.MS.HEVC.Decoder",
+                androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION,
+                0,
+                canUseDecoder = true,
+                sameMimeAndSize = true,
+            ),
+        )
+        assertEquals(
+            androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_YES_WITH_RECONFIGURATION to 0,
+            mstarCodecReuseDecision(
+                "OMX.MS.HEVC.Decoder",
+                androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO,
+                androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_INITIALIZATION_DATA_CHANGED,
+                canUseDecoder = true,
+                sameMimeAndSize = true,
+            ),
+        )
+        assertEquals(
+            null,
+            mstarCodecReuseDecision(
+                "OMX.MS.HEVC.Decoder",
+                androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO,
+                androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_VIDEO_RESOLUTION_CHANGED,
+                canUseDecoder = true,
+                sameMimeAndSize = false,
+            ),
+        )
+        assertEquals(
+            null,
+            mstarCodecReuseDecision(
+                "OMX.amlogic.hevc.decoder.awesome2",
+                androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION,
+                0,
+                canUseDecoder = true,
+                sameMimeAndSize = true,
+            ),
+        )
     }
 }

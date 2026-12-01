@@ -64,7 +64,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar black flash and speed frame drops)" --notes "1. 恢复 MStar (OMX.MS.*) 每次切集重建硬解器，彻底消除跨集复用导致 1.0x/1.5x 掉帧至 15fps 与音画时间戳倒置问题。\n2. 在 MStar Android 7+ (API 24+) 启用「末帧截图覆盖 + 离屏重建硬解器 + 像素就绪后撤除」机制，覆盖手动切集与播完自动连播，做到切集零黑屏。\n3. 保留 MStar 异步解码队列、关闭前端提前丢帧及 650ms PCM 缓冲；晶晨 32 位盒子路径保持零改动。"
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar portrait/1.0x/1.5x stutter, switch freeze, and auto-next pause)" --notes "1. 关闭 MStar 上拉偏音画时钟的 650ms PCM 大缓冲与额外异步解码线程，修复竖屏 (1080×1920) 与非标准宽屏 (1924×1080) 在 1.0×/1.5× 下半数丢帧卡成 15fps 的问题。\n2. 对 MStar (OMX.MS.*) 切集改为同规格原地 FLUSH/RECONFIGURATION 复用并恢复无缝自动连播队列，移除导致竖屏首帧死锁的解绑重绑 Surface 操作，消除切集报错、1 秒停顿与闪黑屏。\n3. 晶晨 32 位盒子路径保持零改动。"
           fi
 
       - uses: actions/upload-artifact@v4

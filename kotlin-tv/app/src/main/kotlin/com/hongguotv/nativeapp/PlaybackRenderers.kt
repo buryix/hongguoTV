@@ -22,17 +22,36 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 internal fun isMstarVideoDecoderName(name: String): Boolean =
     name.startsWith("OMX.MS.", ignoreCase = true)
 
-internal fun useMstarAsyncQueueing(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
-    sdk > 22 && mstarDecoderPresent
+internal fun useMstarAsyncQueueing(sdk: Int, mstarDecoderPresent: Boolean): Boolean = false
 
 internal fun useLateDecoderInputDrop(mstarDecoderPresent: Boolean): Boolean =
     !mstarDecoderPresent
 
 internal fun useExtendedAudioBuffer(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
-    sdk <= 22 || mstarDecoderPresent
+    sdk <= 22
 
 internal fun useMstarHoldTransition(sdk: Int, mstarDecoderPresent: Boolean): Boolean =
     sdk >= 24 && mstarDecoderPresent
+
+@UnstableApi
+internal fun mstarCodecReuseDecision(
+    codecName: String,
+    evalResult: Int,
+    discardReasons: Int,
+    canUseDecoder: Boolean,
+    sameMimeAndSize: Boolean,
+): Pair<Int, Int>? {
+    if (!isMstarVideoDecoderName(codecName) || !canUseDecoder) return null
+    return when {
+        evalResult == DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION ->
+            DecoderReuseEvaluation.REUSE_RESULT_YES_WITH_FLUSH to 0
+        evalResult == DecoderReuseEvaluation.REUSE_RESULT_NO &&
+            discardReasons == DecoderReuseEvaluation.DISCARD_REASON_INITIALIZATION_DATA_CHANGED &&
+            sameMimeAndSize ->
+            DecoderReuseEvaluation.REUSE_RESULT_YES_WITH_RECONFIGURATION to 0
+        else -> null
+    }
+}
 
 @Volatile
 private var cachedMstarVideoDecoder: Boolean? = null
@@ -115,9 +134,7 @@ private class PlaybackVideoRenderer(
         val canUseDecoder = supportsSoftwareFormat(codecInfo, newFormat) ||
             (mode != VideoDecoderMode.SOFTWARE_ONLY && (codecInfo.isFormatSupported(newFormat) ||
                 (mode == VideoDecoderMode.COMPATIBLE_HARDWARE && supportsHevcWithoutLevel(codecInfo, newFormat))))
-        if (isMstarVideoDecoderName(codecInfo.name) ||
-            !canUseDecoder || initializedMode != null && initializedMode != mode
-        ) {
+        if (!canUseDecoder || initializedMode != null && initializedMode != mode) {
             return DecoderReuseEvaluation(
                 codecInfo.name,
                 oldFormat,
@@ -126,7 +143,26 @@ private class PlaybackVideoRenderer(
                 DecoderReuseEvaluation.DISCARD_REASON_APP_OVERRIDE,
             )
         }
-        return super.canReuseCodec(codecInfo, oldFormat, newFormat)
+        val eval = super.canReuseCodec(codecInfo, oldFormat, newFormat)
+        val sameMimeAndSize = oldFormat.sampleMimeType == newFormat.sampleMimeType &&
+            oldFormat.width == newFormat.width &&
+            oldFormat.height == newFormat.height
+        mstarCodecReuseDecision(
+            codecInfo.name,
+            eval.result,
+            eval.discardReasons,
+            canUseDecoder,
+            sameMimeAndSize,
+        )?.let { (result, discardReasons) ->
+            return DecoderReuseEvaluation(
+                codecInfo.name,
+                oldFormat,
+                newFormat,
+                result,
+                discardReasons,
+            )
+        }
+        return eval
     }
 
     override fun onCodecInitialized(
