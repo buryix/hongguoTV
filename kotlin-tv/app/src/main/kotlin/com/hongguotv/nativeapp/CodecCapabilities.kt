@@ -96,6 +96,10 @@ object CodecCapabilities {
         prefs?.edit()?.putStringSet("failures", lessons.keys())?.apply()
     }
 
+    internal fun resetProbeCacheForTest() {
+        synchronized(verdicts) { verdicts.clear() }
+    }
+
     fun learnedCount() = lessons.size()
 
     fun logDeviceCapabilities() {

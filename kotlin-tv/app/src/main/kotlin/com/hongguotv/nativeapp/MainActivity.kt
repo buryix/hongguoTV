@@ -3084,7 +3084,7 @@ class MainActivity : Activity() {
                     if (generation == snapTicket && screen == "player") {
                         continuePlayEpisode(
                             index, position, autoplay, recovering, autoDowngrade, automaticNext, recreateView,
-                            keepOverlayHidden, restoreControls, restoreControlTag, data, playbackStarted,
+                            keepOverlayHidden, restoreControls, restoreTouchControls, restoreControlTag, data, playbackStarted,
                             keepRecoveryStatus, reuse, selectedIndex, requestedId, requestedQuality,
                             maxQuality, prepareKey, failureScope, selectedDecoderMode, pending, prefetched, claimedHttp,
                         )
@@ -3094,7 +3094,7 @@ class MainActivity : Activity() {
             }
             continuePlayEpisode(
                 index, position, autoplay, recovering, autoDowngrade, automaticNext, recreateView,
-                keepOverlayHidden, restoreControls, restoreControlTag, data, playbackStarted,
+                keepOverlayHidden, restoreControls, restoreTouchControls, restoreControlTag, data, playbackStarted,
                 keepRecoveryStatus, reuse, selectedIndex, requestedId, requestedQuality,
                 maxQuality, prepareKey, failureScope, selectedDecoderMode, pending, prefetched, claimedHttp,
             )
@@ -3102,7 +3102,7 @@ class MainActivity : Activity() {
         }
         continuePlayEpisode(
             index, position, autoplay, recovering, autoDowngrade, automaticNext, recreateView,
-            keepOverlayHidden, restoreControls, restoreControlTag, data, playbackStarted,
+            keepOverlayHidden, restoreControls, restoreTouchControls, restoreControlTag, data, playbackStarted,
             keepRecoveryStatus, reuse, selectedIndex, requestedId, requestedQuality,
             maxQuality, prepareKey, failureScope, selectedDecoderMode, pending, prefetched, claimedHttp,
         )
@@ -3118,6 +3118,7 @@ class MainActivity : Activity() {
         recreateView: Boolean,
         keepOverlayHidden: Boolean,
         restoreControls: Boolean,
+        restoreTouchControls: Boolean,
         restoreControlTag: Any?,
         data: Detail,
         initialPlaybackStarted: Long,

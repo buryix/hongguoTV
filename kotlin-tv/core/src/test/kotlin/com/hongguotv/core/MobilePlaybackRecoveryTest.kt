@@ -69,8 +69,8 @@ class MobilePlaybackRecoveryTest {
         val resumed = ContentRepository(http, clock = { now }, playbackSession = session)
         assertEquals(1, resumed.streamLadderWithCompatibility("123").renditions.size)
         assertEquals(2, registrations)
-        assertEquals(listOf("POST", "POST", "POST", "GET", "POST"), requests.map { it.method })
-        assertEquals(listOf("101", "101", "101", "101", "102"), requests.map { it.url.queryParameter("device_id") })
+        assertEquals(listOf("POST", "POST", "POST", "GET", "GET", "GET", "POST"), requests.map { it.method })
+        assertEquals(listOf("101", "101", "101", "101", "101", "101", "102"), requests.map { it.url.queryParameter("device_id") })
         assertEquals(1, repository.streamLadderWithCompatibility("123").renditions.size)
         assertEquals(2, registrations)
     }
@@ -80,7 +80,7 @@ class MobilePlaybackRecoveryTest {
         fixture.body = { if (it.url.queryParameter("device_id") == "101") "" else model }
         fixture.prime()
         assertEquals(2, fixture.registrations)
-        assertEquals(listOf("POST", "GET", "POST", "GET", "POST"), fixture.requests.map { it.method })
+        assertEquals(listOf("POST", "GET", "POST", "GET", "GET", "GET", "POST"), fixture.requests.map { it.method })
     }
 
     @Test fun freshEmptyIdentityAndBackgroundFailuresNeverTriggerRegistration() {
@@ -124,7 +124,7 @@ class MobilePlaybackRecoveryTest {
             fixture.repository().streamLadderWithCompatibility("123")
         }
         assertEquals(2, fixture.registrations)
-        assertEquals(listOf("POST", "GET", "POST", "GET"), fixture.requests.map { it.method })
+        assertEquals(listOf("POST", "GET", "GET", "GET", "POST", "GET", "GET", "GET"), fixture.requests.map { it.method })
         assertEquals(1, fixture.deadlines.distinct().size)
         assertTrue(error.suppressed.filterIsInstance<EmptyPlaybackResponseException>().any { it.allPlaybackModelsEmpty })
         // An unproven replacement must not start a registration loop on subsequent retries.
@@ -158,7 +158,7 @@ class MobilePlaybackRecoveryTest {
             scope.run { fixture.repository().streamLadderWithCompatibility("123") }
         }
         assertSame(original, fixture.session.existing())
-        assertEquals(listOf("POST", "GET"), fixture.requests.map { it.method })
+        assertEquals(listOf("POST", "GET", "GET", "GET"), fixture.requests.map { it.method })
         assertEquals(2, fixture.registrations)
     }
 
