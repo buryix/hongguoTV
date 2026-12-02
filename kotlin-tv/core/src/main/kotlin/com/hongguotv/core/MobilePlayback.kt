@@ -22,8 +22,10 @@ internal fun interface MobilePlaybackSigner {
 }
 
 internal object MobilePlayback {
-    private const val PRIMARY_MODEL_HOST = "api5-normal-sinfonlinea.fqnovel.com"
+    private const val PRIMARY_MODEL_HOST = "api5-normal-sinfonlineb.fqnovel.com"
+    internal val playerV5Hosts = listOf("api5-normal-sinfonlineb.fqnovel.com", "api5-normal-sinfonlinea.fqnovel.com")
     private val v5Signer = Signer(mobileV5 = true)
+    private val playerV5Signer = Signer(mobileV5 = true, officialMedusa = false)
     val signer = object : MobilePlaybackSigner {
         override val currentAppProtocol = true
         override fun sign(url: String, body: ByteArray, device: Map<String, String>): MobileSignedRequest {
@@ -31,6 +33,16 @@ internal object MobilePlayback {
             val values = parsed.queryParameterNames.associateWith { parsed.queryParameter(it)!! }
             val now = values.getValue("_rticket").toLong()
             val request = v5Signer.signPlayback(parsed.newBuilder().query(null).build().toString(), values, body, now)
+            return MobileSignedRequest(request.url, request.headers)
+        }
+    }
+    val playerSigner = object : MobilePlaybackSigner {
+        override val currentAppProtocol = false
+        override fun sign(url: String, body: ByteArray, device: Map<String, String>): MobileSignedRequest {
+            val parsed = url.toHttpUrl()
+            val values = parsed.queryParameterNames.associateWith { parsed.queryParameter(it)!! }
+            val now = values.getValue("_rticket").toLong()
+            val request = playerV5Signer.signPlayback(parsed.newBuilder().query(null).build().toString(), values, body, now)
             return MobileSignedRequest(request.url, request.headers)
         }
     }
@@ -45,7 +57,7 @@ internal object MobilePlayback {
             "iid" to device.getValue("iid"), "cdid" to device.getValue("cdid"),
             "device_id" to device.getValue("device_id")) else
         linkedMapOf("aid" to "8662", "app_name" to "novelread",
-            "version_code" to "74332", "version_name" to "7.4.3.32",
+            "version_code" to "74332", "version_name" to "7.4.3.32", "manifest_version_code" to "74332",
             "channel" to "vivo_8662_64", "device_platform" to "android",
             "device_type" to "PGT-AN10", "os_version" to "12", "update_version_code" to "74332",
             "iid" to device.getValue("iid"), "cdid" to device.getValue("cdid"),
@@ -134,8 +146,10 @@ internal object MobilePlayback {
             val text = source.readUtf8()
             if (text.isBlank()) {
                 if (!response.header("Retry-After").isNullOrBlank()) throw PlaybackServiceBackoffException()
-                throw EmptyPlaybackResponseException("stage=mobile-model").apply {
-                    addSuppressed(PlaybackDiagnosticException("mobile-model=${response.code}/${bytesRead}B"))
+                val stage = if (currentApp) "stage=mobile-model" else "stage=player-v5"
+                val tag = if (currentApp) "mobile-model" else "player-v5-${PlayRetryPlan.tag(origin)}"
+                throw EmptyPlaybackResponseException(stage).apply {
+                    addSuppressed(PlaybackDiagnosticException("$tag=${response.code}/${bytesRead}B"))
                 }
             }
             val root = try { JSONObject(text) } catch (_: Exception) {
@@ -148,9 +162,7 @@ internal object MobilePlayback {
             val model = PlaybackModels.objectValue(entries.optJSONObject(id)?.opt("video_model"))
                 ?: throw PlaybackSourceException(PlaybackSourceException.Reason.NO_PLAYABLE_SOURCE)
             val rows = PlaybackModels.renditions(model)
-            if (currentApp) return@execute compatibleLadder(model, transport, rows, acceptable)
-            if (rows.isEmpty()) throw PlaybackSourceException(PlaybackSourceException.Reason.NO_PLAYABLE_SOURCE)
-            StreamLadder(rows)
+            return@execute compatibleLadder(model, transport, rows, acceptable)
         }
     }
 

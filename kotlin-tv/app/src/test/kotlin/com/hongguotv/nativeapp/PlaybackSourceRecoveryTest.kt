@@ -55,6 +55,10 @@ class PlaybackSourceRecoveryTest {
                     if (backupTimesOut) throw InterruptedIOException("deadline reached")
                     response.code(backupStatus).body("".toResponseBody()).build()
                 }
+                "/novel/player/multi_video_model/player/v1" -> {
+                    requests += "player_v5"
+                    response.code(200).body("".toResponseBody()).build()
+                }
                 "/episode.mp4" -> {
                     requests += "cdn"
                     if (primaryEmpty) cachedCdnStarted.countDown()
@@ -82,9 +86,15 @@ class PlaybackSourceRecoveryTest {
             primaryEmpty = true
         }
 
-        fun assertWarmRecoveryRequests(modelAttempts: Int = 2, backupAttempts: Int = modelAttempts * 3) {
+        fun assertWarmRecoveryRequests(modelAttempts: Int = 2, backupAttempts: Int = modelAttempts * 3, playerV5Attempts: Int = modelAttempts * 2) {
             assertEquals("primary", requests.first())
-            assertEquals(mapOf("primary" to modelAttempts, "backup" to backupAttempts, "cdn" to 1), requests.groupingBy { it }.eachCount())
+            val expected = buildMap {
+                put("primary", modelAttempts)
+                put("backup", backupAttempts)
+                if (playerV5Attempts > 0) put("player_v5", playerV5Attempts)
+                put("cdn", 1)
+            }
+            assertEquals(expected, requests.groupingBy { it }.eachCount())
         }
     }
 
@@ -100,7 +110,7 @@ class PlaybackSourceRecoveryTest {
         fixture.requests.clear()
         val error = assertThrows(EmptyPlaybackResponseException::class.java) { fixture.open(repo = playerRepository) }
         assertTrue(error.allPlaybackModelsEmpty)
-        assertEquals(listOf("primary", "backup", "backup", "backup"), fixture.requests)
+        assertEquals(listOf("primary", "backup", "backup", "backup", "player_v5", "player_v5"), fixture.requests)
     }
 
     @Test
@@ -112,7 +122,7 @@ class PlaybackSourceRecoveryTest {
             alternateBackupFailure = UnknownHostException("fixture")
         }
         fixture.open().use { assertEquals(16L, it.video.total) }
-        fixture.assertWarmRecoveryRequests(modelAttempts = 1, backupAttempts = 2)
+        fixture.assertWarmRecoveryRequests(modelAttempts = 1, backupAttempts = 2, playerV5Attempts = 0)
     }
 
     @Test
@@ -129,7 +139,12 @@ class PlaybackSourceRecoveryTest {
         assertThrows(EmptyPlaybackResponseException::class.java) { fixture.open(speculative = true) }
         assertThrows(EmptyPlaybackResponseException::class.java) { fixture.open(quality = 480) }
         assertEquals(
-            listOf("primary", "backup", "backup", "backup", "primary", "backup", "backup", "backup", "primary", "primary", "backup", "backup", "backup"),
+            listOf(
+                "primary", "backup", "backup", "backup", "player_v5", "player_v5",
+                "primary", "backup", "backup", "backup", "player_v5", "player_v5",
+                "primary",
+                "primary", "backup", "backup", "backup", "player_v5", "player_v5",
+            ),
             fixture.requests,
         )
     }
@@ -144,7 +159,7 @@ class PlaybackSourceRecoveryTest {
 
         fixture.requests.clear()
         assertThrows(EmptyPlaybackResponseException::class.java) { fixture.open() }
-        assertEquals(listOf("primary", "backup", "backup", "backup"), fixture.requests)
+        assertEquals(listOf("primary", "backup", "backup", "backup", "player_v5", "player_v5"), fixture.requests)
     }
 
     @Test
@@ -156,14 +171,17 @@ class PlaybackSourceRecoveryTest {
         }
         val error = assertThrows(PlaybackSourceException::class.java) { fixture.open() }
         assertEquals(403, error.upstreamCode)
-        fixture.assertWarmRecoveryRequests(modelAttempts = 1, backupAttempts = 1)
+        fixture.assertWarmRecoveryRequests(modelAttempts = 1, backupAttempts = 1, playerV5Attempts = 0)
 
         fixture.backupWaitsForCdn = false
         fixture.backupStatus = 200
         fixture.requests.clear()
         assertThrows(EmptyPlaybackResponseException::class.java) { fixture.open() }
         assertEquals(
-            listOf("primary", "backup", "backup", "backup", "primary", "backup", "backup", "backup"),
+            listOf(
+                "primary", "backup", "backup", "backup", "player_v5", "player_v5",
+                "primary", "backup", "backup", "backup", "player_v5", "player_v5",
+            ),
             fixture.requests,
         )
     }

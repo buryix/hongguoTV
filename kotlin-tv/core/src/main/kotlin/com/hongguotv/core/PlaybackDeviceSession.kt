@@ -49,6 +49,7 @@ class PlaybackDeviceSession(
         private val models = linkedMapOf<String, Model>()
         // Background prefetch reads only the primary model endpoint.
         @Volatile private var emptyPrimaryModelAt: Long? = null
+        @Volatile private var preferPlayerV5Until: Long = 0L
         @Volatile var hasPlayableModel: Boolean = false
             private set
 
@@ -57,6 +58,12 @@ class PlaybackDeviceSession(
         fun recordEmptyPrimaryModel(now: Long) { emptyPrimaryModelAt = now }
 
         fun recordPlayablePrimaryModel() { emptyPrimaryModelAt = null }
+
+        fun shouldPreferPlayerV5(now: Long): Boolean = now < preferPlayerV5Until
+
+        fun recordPlayerV5Preferred(now: Long) { preferPlayerV5Until = now + 300_000L }
+
+        fun clearPlayerV5Preferred() { preferPlayerV5Until = 0L }
 
         fun shouldDeferPlaybackPrefetch(now: Long): Boolean =
             emptyPrimaryModelAt?.let { now - it in 0 until EMPTY_MODEL_PREFETCH_PAUSE_MILLIS } == true

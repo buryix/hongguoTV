@@ -1057,6 +1057,22 @@ constructor(
         onPrimaryEmpty: (() -> Unit)?,
         pinnedHost: String?,
     ): StreamLadder {
+        if (pinnedHost == null && profile.shouldPreferPlayerV5(clock())) {
+            try {
+                val host = if (speculative) MobilePlayback.playerV5Hosts.first() else null
+                val ladder = if (speculative) {
+                    MobilePlayback.ladder(id, profile.values, http, MobilePlayback.playerSigner, clock(),
+                        host = host, acceptable = acceptable)
+                } else {
+                    playerV5Ladder(id, profile, acceptable, pinnedHost = null)
+                }
+                profile.recordPlayablePrimaryModel()
+                return ladder
+            } catch (_: EmptyPlaybackResponseException) {
+                profile.clearPlayerV5Preferred()
+                if (speculative) throw EmptyPlaybackResponseException("stage=player-v5")
+            }
+        }
         return try {
             MobilePlayback.ladder(id, profile.values, http, MobilePlayback.signer, clock(),
                 host = pinnedHost, acceptable = acceptable)
@@ -1070,10 +1086,18 @@ constructor(
             val trace = PlaybackRequestTrace()
             val (entry, tabHost) = try {
                 mobileVideoTabModel(id, profile, trace, transport, pinnedHost)
-            } catch (_: EmptyPlaybackResponseException) {
-                throw EmptyPlaybackResponseException(empty.detail, allPlaybackModelsEmpty = true).apply {
-                    addSuppressed(empty)
-                    addSuppressed(PlaybackDiagnosticException("video-tab-empty ${trace.summary()}"))
+            } catch (tabEmpty: EmptyPlaybackResponseException) {
+                try {
+                    return playerV5Ladder(id, profile, acceptable, pinnedHost).also {
+                        if (pinnedHost == null) profile.recordPlayerV5Preferred(clock())
+                        profile.recordPlayablePrimaryModel()
+                    }
+                } catch (playerEmpty: EmptyPlaybackResponseException) {
+                    throw EmptyPlaybackResponseException(empty.detail, allPlaybackModelsEmpty = true).apply {
+                        addSuppressed(empty)
+                        addSuppressed(PlaybackDiagnosticException("video-tab-empty ${trace.summary()}"))
+                        playerEmpty.suppressed.forEach(::addSuppressed)
+                    }
                 }
             } catch (fallback: IOException) {
                 val failure = if (fallback is ContentHttpException)
@@ -1100,6 +1124,16 @@ constructor(
                 )
             } catch (alternate: IOException) {
                 RequestScope.ensureActive()
+                if (alternate is EmptyPlaybackResponseException) {
+                    try {
+                        return playerV5Ladder(id, profile, acceptable, pinnedHost).also {
+                            if (pinnedHost == null) profile.recordPlayerV5Preferred(clock())
+                            profile.recordPlayablePrimaryModel()
+                        }
+                    } catch (playerEmpty: EmptyPlaybackResponseException) {
+                        playerEmpty.suppressed.forEach(alternate::addSuppressed)
+                    }
+                }
                 alternate.addSuppressed(empty)
                 alternate.addSuppressed(
                     PlaybackDiagnosticException(
@@ -1109,6 +1143,37 @@ constructor(
                 throw alternate
             }
         }
+    }
+
+    private fun playerV5Ladder(
+        id: String,
+        profile: PlaybackDeviceSession.Profile,
+        acceptable: (Rendition) -> Boolean,
+        pinnedHost: String?,
+    ): StreamLadder {
+        val hosts = buildList {
+            if (pinnedHost != null) add(pinnedHost)
+            MobilePlayback.playerV5Hosts.forEach { if (it !in this) add(it) }
+        }
+        val deadline = RequestScope.deadlineAtMost(Long.MAX_VALUE)
+        var lastEmpty: EmptyPlaybackResponseException? = null
+        for (host in hosts) {
+            if (System.nanoTime() >= deadline) break
+            try {
+                return MobilePlayback.ladder(
+                    id, profile.values, http, MobilePlayback.playerSigner, clock(),
+                    host = host, acceptable = acceptable,
+                )
+            } catch (empty: EmptyPlaybackResponseException) {
+                RequestScope.ensureActive()
+                if (lastEmpty == null) {
+                    lastEmpty = empty
+                } else {
+                    empty.suppressed.forEach(lastEmpty::addSuppressed)
+                }
+            }
+        }
+        throw (lastEmpty ?: EmptyPlaybackResponseException("stage=player-v5"))
     }
 
     private fun mobileVideoTabModel(

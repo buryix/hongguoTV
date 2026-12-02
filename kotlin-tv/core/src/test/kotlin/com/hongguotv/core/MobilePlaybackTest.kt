@@ -204,10 +204,12 @@ class MobilePlaybackTest {
         assertEquals("stage=mobile-model", error.detail)
         val primary = error.suppressed.filterIsInstance<EmptyPlaybackResponseException>().single()
         assertEquals("mobile-model=200/0B", (primary.suppressed.single() as PlaybackDiagnosticException).detail)
-        val tab = error.suppressed.filterIsInstance<PlaybackDiagnosticException>().single()
-        assertTrue(tab.detail.startsWith("video-tab-empty ") && tab.detail.contains("200/0B"))
-        assertEquals(listOf("POST", "GET", "GET", "GET"), requests.map { it.method })
-        assertEquals(PlayRetryPlan.hosts, requests.drop(1).map { it.url.host })
+        val tab = error.suppressed.filterIsInstance<PlaybackDiagnosticException>()
+        assertTrue(tab.any { it.detail.startsWith("video-tab-empty ") && it.detail.contains("200/0B") })
+        assertTrue(tab.any { it.detail == "player-v5-b=200/0B" })
+        assertEquals(listOf("POST", "GET", "GET", "GET", "POST", "POST"), requests.map { it.method })
+        assertEquals(PlayRetryPlan.hosts, requests.subList(1, 4).map { it.url.host })
+        assertEquals(MobilePlayback.playerV5Hosts, requests.drop(4).map { it.url.host })
     }
 
     @Test fun emptyTabTriesAlternateHostsWithinTheSameDeadline() {
@@ -404,7 +406,35 @@ class MobilePlaybackTest {
         assertTrue(error.suppressed.filterIsInstance<PlaybackDiagnosticException>().any {
             it.detail.startsWith("video-tab-no-compatible-source ") && it.detail.endsWith("alternate-model=b")
         })
-        assertEquals(listOf("POST", "GET", "POST"), requests.map { it.method })
+        assertEquals(listOf("POST", "GET", "POST", "POST", "POST"), requests.map { it.method })
+    }
+
+    @Test fun playerV5RescuesEmptyPreloadAndTabAndRemembersPreferredRoute() {
+        val requests = mutableListOf<Request>()
+        val repository = repositoryWithModels(mobile = "", tab = "", requests = requests, playerV5 = model())
+
+        val first = repository.streamLadderWithCompatibility("123").renditions.single()
+        assertEquals("https://example.org/video", first.url)
+        assertEquals(
+            listOf(
+                "POST" to "/novel/player/multi_video_model/preload/v1",
+                "GET" to "/reading/bookapi/video_tab/multi_video_model/v1/",
+                "GET" to "/reading/bookapi/video_tab/multi_video_model/v1/",
+                "GET" to "/reading/bookapi/video_tab/multi_video_model/v1/",
+                "POST" to "/novel/player/multi_video_model/player/v1",
+            ),
+            requests.map { it.method to it.url.encodedPath },
+        )
+        val rescued = requests.last()
+        assertEquals("api5-normal-sinfonlineb.fqnovel.com", rescued.url.host)
+        assertEquals("74332", rescued.url.queryParameter("version_code"))
+        assertEquals("74332", rescued.url.queryParameter("manifest_version_code"))
+        assertEquals("PGT-AN10", rescued.url.queryParameter("device_type"))
+
+        requests.clear()
+        val second = repository.streamLadderWithCompatibility("123").renditions.single()
+        assertEquals("https://example.org/video", second.url)
+        assertEquals(listOf("POST" to "/novel/player/multi_video_model/player/v1"), requests.map { it.method to it.url.encodedPath })
     }
 
     @Test fun healthyModelAndUpstreamBackoffDoNotUseTab() {
@@ -428,6 +458,7 @@ class MobilePlaybackTest {
         tabFailure: IOException? = null,
         alternateMobile: String? = null,
         alternateTab: String? = null,
+        playerV5: String? = null,
         deadlines: MutableList<Pair<Long, Long>>? = null,
     ): ContentRepository {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -440,6 +471,8 @@ class MobilePlaybackTest {
             val body = when {
                 alternate && alternateTab != null -> alternateTab
                 request.method == "GET" -> tab
+                request.url.encodedPath == "/novel/player/multi_video_model/player/v1" ->
+                    playerV5 ?: mobile
                 request.url.host == "api5-normal-sinfonlineb.fqnovel.com" ->
                     checkNotNull(alternateMobile) { "Unexpected alternate mobile model request" }
                 else -> mobile

@@ -98,6 +98,7 @@ object CodecCapabilities {
 
     internal fun resetProbeCacheForTest() {
         synchronized(verdicts) { verdicts.clear() }
+        androidx.media3.exoplayer.mediacodec.MediaCodecUtil.clearDecoderInfoCache()
     }
 
     fun learnedCount() = lessons.size()
