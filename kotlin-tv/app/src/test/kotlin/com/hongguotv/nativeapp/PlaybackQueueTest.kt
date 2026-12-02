@@ -5,6 +5,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.*
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.ui.PlayerView
@@ -13,9 +14,13 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +71,9 @@ class PlaybackQueueTest {
         var index = 0
         var position = 0L
         var playing = true
+        var state = Player.STATE_READY
+        var bufferedPosition = 0L
+        var videoCounters: DecoderCounters? = null
         var speed = 1f
         val player =
             Proxy.newProxyInstance(
@@ -82,12 +90,15 @@ class PlaybackQueueTest {
                     "getMediaItemCount" -> items.size
                     "getCurrentMediaItemIndex" -> index
                     "getCurrentPosition" -> position
+                    "getBufferedPosition" -> bufferedPosition
+                    "getTotalBufferedDuration" -> (bufferedPosition - position).coerceAtLeast(0L)
+                    "getVideoDecoderCounters" -> videoCounters
                     "getDuration" -> 90000L
-                    "getPlaybackState" -> Player.STATE_READY
+                    "getPlaybackState" -> state
                     "getPlaybackParameters" -> PlaybackParameters(speed)
                     "setPlaybackSpeed" -> { speed = args!![0] as Float; null }
-                    "getPlayWhenReady",
-                    "isPlaying" -> playing
+                    "getPlayWhenReady" -> playing
+                    "isPlaying" -> playing && state == Player.STATE_READY
                     "pause" -> { playing = false; null }
                     "play" -> { playing = true; null }
                     "setPlayWhenReady" -> { playing = args!![0] as Boolean; null }
@@ -178,6 +189,43 @@ class PlaybackQueueTest {
             set(activity, "foreground", false)
             controller.destroy()
         }
+    }
+
+    @Test
+    fun relatedSeriesLookupWaitsForVideoAndDoesNotReplaceForegroundWork() = fixture { activity, fake, library, _ ->
+        val requests = AtomicInteger()
+        val job = FutureTask { Unit }
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body("""{"code":0,"data":[]}""".toResponseBody()).build()
+        }.build()
+        set(activity, "workJob", job)
+        set(activity, "repository", ContentRepository(http))
+        fake.bufferedPosition = 15_000
+        invoke(activity, "maybePrepareSeries")
+        assertNull(get(activity, "nextSeriesScope"))
+        library.seriesAutoplay = true
+        set(activity, "waitingForFirstFrame", true)
+        invoke(activity, "maybePrepareSeries")
+        assertNull(get(activity, "nextSeriesScope"))
+        assertEquals(0, requests.get())
+
+        set(activity, "waitingForFirstFrame", false)
+        invoke(activity, "maybePrepareSeries")
+        assertSame(job, get(activity, "workJob"))
+        assertFalse(job.isCancelled)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (get(activity, "nextSeriesScope") != null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            ShadowLooper.idleMainLooper()
+        }
+
+        assertEquals(true, get(activity, "nextSeriesResolved"))
+        assertNull(get(activity, "nextSeriesCandidate"))
+        invoke(activity, "maybePrepareSeries")
+        assertNull(get(activity, "nextSeriesScope"))
+        assertEquals(1, requests.get())
     }
 
     @Test
@@ -336,7 +384,9 @@ class PlaybackQueueTest {
             fake.index = 1
             assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90000L, true))
             assertEquals(android.view.View.GONE, (get(activity, "hud") as LinearLayout).visibility)
+            assertEquals(true, get(activity, "waitingForFirstFrame"))
             invoke(activity, "playbackFirstFrame")
+            assertEquals(false, get(activity, "waitingForFirstFrame"))
             assertEquals(android.view.View.GONE, (get(activity, "hud") as LinearLayout).visibility)
             activity.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MENU))
             assertEquals(android.view.View.VISIBLE, (get(activity, "hud") as LinearLayout).visibility)
@@ -362,6 +412,149 @@ class PlaybackQueueTest {
         activity.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0))
         repeat(repeats) { n -> activity.dispatchKeyEvent(KeyEvent(now, now + n + 1, KeyEvent.ACTION_DOWN, key, n + 1)) }
         activity.dispatchKeyEvent(KeyEvent(now, now + repeats + 1, KeyEvent.ACTION_UP, key, 0))
+    }
+
+    @Test
+    fun queuedEpisodeKeepsPlayingWhenOnlyTheFirstFrameCallbackIsMissing() = fixture { activity, fake, library, _ ->
+        blockDuplicateMetadataRequests(activity)
+        invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
+        fake.index = 1
+        val counters = DecoderCounters().apply { renderedOutputBufferCount = 1200 }
+        fake.videoCounters = counters
+        assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90_000L, true))
+
+        (get(activity, "tick") as Runnable).run()
+        repeat(26) {
+            fake.position += 1000L
+            counters.renderedOutputBufferCount += 25
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        }
+
+        assertFalse("A normally rendering episode must not restart", fake.calls.contains("release"))
+        assertEquals(false, get(activity, "waitingForFirstFrame"))
+        assertEquals("102", fake.items.single().mediaId)
+        assertTrue(checkNotNull(library.progress("1")).position >= 20_000L)
+    }
+
+    @Test
+    fun queuedEpisodeDoesNotRestartWhenFrameAndPositionSamplesAlternate() = fixture { activity, fake, library, _ ->
+        blockDuplicateMetadataRequests(activity)
+        invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
+        fake.index = 1
+        val counters = DecoderCounters().apply { renderedOutputBufferCount = 1200 }
+        fake.videoCounters = counters
+        assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90_000L, true))
+
+        (get(activity, "tick") as Runnable).run()
+        repeat(26) { sample ->
+            if (sample % 2 == 0) fake.position += 1000L else counters.renderedOutputBufferCount += 25
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        }
+
+        assertFalse("Advancing video and position must keep the original player", fake.calls.contains("release"))
+        assertEquals(false, get(activity, "waitingForFirstFrame"))
+        assertEquals("102", fake.items.single().mediaId)
+    }
+
+    @Test
+    fun queuedEpisodeKeepsPlayingWhenFrameMetadataIsTheOnlyVideoSignal() = fixture { activity, fake, library, _ ->
+        blockDuplicateMetadataRequests(activity)
+        invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
+        fake.index = 1
+        val diagnostics = PlaybackDiagnostics("test")
+        val format = Format.Builder().build()
+        set(activity, "playerDiagnostics", diagnostics)
+        assertNull(fake.videoCounters)
+        assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90_000L, true))
+
+        (get(activity, "tick") as Runnable).run()
+        repeat(26) { second ->
+            fake.position += 1000L
+            repeat(2) { frame ->
+                diagnostics.onVideoFrameAboutToBeRendered(second * 1_000_000L + frame * 40_000L, 0, format, null)
+            }
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        }
+
+        assertFalse("The episode is rendering even when decoder counters are missing", fake.calls.contains("release"))
+        assertEquals(false, get(activity, "waitingForFirstFrame"))
+        assertEquals("102", fake.items.single().mediaId)
+        assertTrue(checkNotNull(library.progress("1")).position >= 20_000L)
+    }
+
+    @Test
+    fun manualSwitchRestartsTheSelectedEpisodeWhenOnlyThePlayheadAdvances() = fixture { activity, fake, library, _ ->
+        blockDuplicateMetadataRequests(activity)
+        library.autoNext = false
+        set(activity, "playerView", PlayerView(activity))
+        press(activity, KeyEvent.KEYCODE_DPAD_DOWN)
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
+        (get(activity, "workJob") as Future<*>).get(5, TimeUnit.SECONDS)
+        ShadowLooper.idleMainLooper()
+        assertEquals("102", fake.items.single().mediaId)
+        assertEquals(true, get(activity, "waitingForFirstFrame"))
+        // The audio clock and repeated metadata for one frame do not prove video progress.
+        fake.videoCounters = DecoderCounters().apply { renderedOutputBufferCount = 1200 }
+        val diagnostics = PlaybackDiagnostics("test")
+        val format = Format.Builder().build()
+        set(activity, "playerDiagnostics", diagnostics)
+
+        (get(activity, "tick") as Runnable).run()
+        repeat(19) {
+            fake.position += 1000L
+            diagnostics.onVideoFrameAboutToBeRendered(0L, 0, format, null)
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        }
+        assertFalse(fake.calls.contains("release"))
+        ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+
+        assertTrue("The stalled decoder must be retired", fake.calls.contains("release"))
+        assertEquals(1, get(activity, "episodeIndex"))
+        assertEquals(0L, get(activity, "startPosition"))
+    }
+
+    @Test
+    fun queuedAutoplayRetriesOnlyAfterBufferingStopsMakingProgress() = fixture { activity, fake, library, _ ->
+        blockDuplicateMetadataRequests(activity)
+        invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
+        fake.index = 1
+        fake.state = Player.STATE_BUFFERING
+        assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90_000L, true))
+
+        (get(activity, "tick") as Runnable).run()
+        repeat(3) {
+            ShadowLooper.idleMainLooper(8, TimeUnit.SECONDS)
+            fake.bufferedPosition += 1000L
+        }
+        assertFalse(fake.calls.contains("release"))
+        invoke(activity, "requestPlayback", false)
+        ShadowLooper.idleMainLooper(25, TimeUnit.SECONDS)
+        assertFalse(fake.calls.contains("release"))
+        invoke(activity, "requestPlayback", true)
+        ShadowLooper.idleMainLooper(21, TimeUnit.SECONDS)
+
+        assertTrue("The stalled queued episode must get a fresh player", fake.calls.contains("release"))
+        assertEquals(1, get(activity, "episodeIndex"))
+    }
+
+    @Test
+    fun aSecondFirstFrameTimeoutShowsRecoveryControls() = fixture { activity, fake, library, _ ->
+        invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
+        fake.index = 1
+        assertEquals(true, invoke(activity, "advanceQueuedEpisode", 90_000L, true))
+        set(activity, "firstFrameRetried", true)
+        set(activity, "hud", LinearLayout(activity).apply { visibility = View.GONE })
+
+        (get(activity, "tick") as Runnable).run()
+        ShadowLooper.idleMainLooper(21, TimeUnit.SECONDS)
+
+        assertEquals(1, get(activity, "episodeIndex"))
+        assertTrue(get(activity, "playError") as Boolean)
+        assertFalse(fake.calls.contains("release"))
+        assertEquals(View.VISIBLE, (get(activity, "hud") as View).visibility)
+        assertTrue((get(activity, "playbackText") as TextView).text.contains("视频首帧超时"))
+        val actions = (get(activity, "controls") as LinearLayout).getChildAt(0) as LinearLayout
+        assertTrue((0 until actions.childCount).any { (actions.getChildAt(it) as TextView).text == "立即重试" })
     }
 
     @Test

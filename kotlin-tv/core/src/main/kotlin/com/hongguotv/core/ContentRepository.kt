@@ -4,6 +4,8 @@ package com.hongguotv.core
 // 内容数据访问入口：封装搜索、详情与播放信息请求；界面层通过此处获取内容数据。
 
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -262,30 +264,20 @@ constructor(
     private fun text(
         url: String,
         signed: Signer.Request? = null,
-        retryTransient: Boolean = false,
+        retryDelaysMillis: List<Long> = emptyList(),
         client: OkHttpClient = http,
-        retryEmptyPlayback: Boolean = false,
     ): String {
         val request = signedRequest(url, signed)
         var retries = 0
         while (true) {
             try {
-                return fetchOnce(request, client, refreshTicket = retryEmptyPlayback)
+                return fetchOnce(request, client, refreshTicket = false)
             } catch (e: IOException) {
-                val temporary = PlayRetryPlan.temporary(e)
-                val delay =
-                    if (e is EmptyPlaybackResponseException) listOf(700L, 1500L).getOrNull(retries)
-                    else if (retries == 0) 700L else null
-                if (
-                    !retryTransient ||
-                        !temporary ||
-                        delay == null ||
-                        Thread.currentThread().isInterrupted
-                )
-                    throw e
-                // 空响应最多三次读取；连接故障仍只重试一次，不改变搜索、榜单的原有预算。
+                val delay = retryDelaysMillis.getOrNull(retries)
+                if (delay == null || !PlayRetryPlan.temporary(e)) throw e
+                RequestScope.ensureActive()
                 try {
-                    Thread.sleep(delay)
+                    sleep(delay)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw java.io.InterruptedIOException("请求已取消")
@@ -349,7 +341,7 @@ constructor(
         val query = Signer.encode(profile.toSortedMap())
         val payload = """{"biz_param":{"need_all_video_definition":true,"video_platform":3},"content_type":1,"video_id":"$id"}""".toByteArray()
         val request = Request.Builder()
-            .url("https://${PlayRetryPlan.host(0)}/novel/player/video_model/v1/?$query")
+            .url("https://${PlaybackRoutePreference.host() ?: PlayRetryPlan.host(0)}/novel/player/video_model/v1/?$query")
             .header("User-Agent", VendorConstants.VIDEO_UA.replace("/71332", "/73532"))
             .header("Accept", "application/json").header("Sdk-Version", "2").header("X-XS-From-Web", "0")
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -497,7 +489,7 @@ constructor(
         require(page in 1..100)
         // 榜单走收紧超时的专用客户端并重试一次瞬时失败；ttwid 由内存 Cookie 罐自动携带。
         val body =
-            text("$site/rank/${board.route}?page=$page", retryTransient = true, client = rankHttp)
+            text("$site/rank/${board.route}?page=$page", retryDelaysMillis = listOf(700L), client = rankHttp)
         return ComicRank.parse(body, page, board)
     }
 
@@ -559,7 +551,7 @@ constructor(
                 selection.request(cursor).toString().toByteArray(Charsets.UTF_8),
             )
         return FilteredDiscoveryParser.parse(
-            text(signed.url, signed, retryTransient = true),
+            text(signed.url, signed, retryDelaysMillis = listOf(700L)),
             cursor,
         )
     }
@@ -622,10 +614,12 @@ constructor(
     fun searchAll(keyword: String, page: Int = 1, type: ContentType? = null): CatalogPage {
         require(keyword.isNotBlank() && keyword.length <= 80 && page in 1..100)
         val raw =
-            text(
-                "$site/api/search/result?query=${Signer.encode(keyword)}&page=$page",
-                retryTransient = true,
-            )
+            RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(45)) {
+                text(
+                    "$site/api/search/result?query=${Signer.encode(keyword)}&page=$page",
+                    retryDelaysMillis = listOf(700L, 1500L),
+                )
+            }
         val section =
             try {
                 JSONObject(raw)
@@ -924,6 +918,7 @@ constructor(
         transport: OkHttpClient = http,
         strict: Boolean = false,
         mobileV5: Boolean = false,
+        host: String = PlaybackRoutePreference.host() ?: PlayRetryPlan.host(0),
     ): JSONObject? {
         val extra = mapOf(
             "video_id" to id, "video_id_type" to "0", "device_level" to "1",
@@ -931,38 +926,38 @@ constructor(
             "use_os_player" to "0", "video_platform" to "1024", "source" to "0",
             "from_video_id" to "",
         )
-        // One preferred request; the legacy path retains the bounded cross-host retry budget.
-        for (host in listOf(PlayRetryPlan.hosts.first())) {
-            val request = if (mobileV5) MobilePlayback.videoTabRequest(id, identity.values, host, clock())
-            else playbackRequest(
-                "https://$host/reading/bookapi/video_tab/multi_video_model/v1/",
-                identity, extra,
-            )
-            val text =
-                try {
-                    fetchPlaybackModel(request, transport, trace, PlaybackRequestTrace.Stage.GET)
-                } catch (problem: IOException) {
-                    if (strict || Thread.currentThread().isInterrupted) throw problem
-                    continue
-                } catch (problem: RuntimeException) {
-                    if (strict) throw problem
-                    continue
-                }
-            val root = runCatching { JSONObject(text) }.getOrNull()
-            if (root == null) { trace.rejected(); continue }
-            if (strict) PlaybackModels.checkStatus(root)
-            val code = root.optInt("code", root.optInt("Code", -1))
-            if (code != 0) { trace.rejected(code); continue }
-            val data = root.optJSONObject("data") ?: continue
-            val rows = data.optJSONObject("video_model_data") ?: data
-            val row =
-                rows.optJSONObject(id)
-                    ?: if (strict) null else rows.keys().asSequence().mapNotNull { rows.optJSONObject(it) }.firstOrNull()
-            val model = PlaybackModels.objectValue(row?.opt("video_model")) ?: continue
-            if (!strict && (model.optJSONArray("video_list")?.length() ?: 0) == 0) continue
-            return JSONObject().put("video_model", model)
+        val request = if (mobileV5) MobilePlayback.videoTabRequest(id, identity.values, host, clock())
+        else playbackRequest(
+            "https://$host/reading/bookapi/video_tab/multi_video_model/v1/",
+            identity, extra,
+        )
+        val text = try {
+            fetchPlaybackModel(request, transport, trace, PlaybackRequestTrace.Stage.GET)
+        } catch (problem: IOException) {
+            if (strict || Thread.currentThread().isInterrupted) throw problem
+            return null
+        } catch (problem: RuntimeException) {
+            if (strict) throw problem
+            return null
         }
-        return null
+        val root = runCatching { JSONObject(text) }.getOrNull()
+        if (root == null) {
+            trace.rejected()
+            return null
+        }
+        if (strict) PlaybackModels.checkStatus(root)
+        val code = root.optInt("code", root.optInt("Code", -1))
+        if (code != 0) {
+            trace.rejected(code)
+            return null
+        }
+        val data = root.optJSONObject("data") ?: return null
+        val rows = data.optJSONObject("video_model_data") ?: data
+        val row = rows.optJSONObject(id)
+            ?: if (strict) null else rows.keys().asSequence().mapNotNull { rows.optJSONObject(it) }.firstOrNull()
+        val model = PlaybackModels.objectValue(row?.opt("video_model")) ?: return null
+        if (!strict && (model.optJSONArray("video_list")?.length() ?: 0) == 0) return null
+        return JSONObject().put("video_model", model)
     }
 
     /** 诊断旁路：返回原始 video_list 各档（含 bytevc2），不参与正式播放路径；relay 探针专用。 */
@@ -1026,11 +1021,21 @@ constructor(
         RequestScope.withDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(if (speculative) 2 else 8)) {
             val profile = if (speculative) playbackSession.existing()
                 ?: throw IOException("播放设备尚未就绪") else playbackSession.profile(http)
-            fun read(identity: PlaybackDeviceSession.Profile): StreamLadder =
-                mobileStreamLadder(id, identity, speculative, acceptable, onPrimaryEmpty).also {
+            val pinnedHost = PlaybackRoutePreference.host()
+            val pinnedRoute = pinnedHost?.let { PlaybackRoutes.Route(single = false, host = it) }
+            fun read(identity: PlaybackDeviceSession.Profile): StreamLadder = try {
+                mobileStreamLadder(id, identity, speculative, acceptable, onPrimaryEmpty, pinnedHost).also {
                     RequestScope.ensureActive()
+                    if (!speculative && pinnedRoute != null) identity.routes.success(pinnedRoute, clock())
                     identity.recordPlayableModel()
                 }
+            } catch (failure: IOException) {
+                RequestScope.ensureActive()
+                if (!speculative && pinnedRoute != null && (PlayRetryPlan.temporary(failure) || modelTimedOut(failure))) {
+                    identity.routes.failed(pinnedRoute, clock(), failure is EmptyPlaybackResponseException)
+                }
+                throw failure
+            }
             try {
                 read(profile)
             } catch (empty: EmptyPlaybackResponseException) {
@@ -1050,9 +1055,11 @@ constructor(
         speculative: Boolean,
         acceptable: (Rendition) -> Boolean,
         onPrimaryEmpty: (() -> Unit)?,
+        pinnedHost: String?,
     ): StreamLadder {
         return try {
-            MobilePlayback.ladder(id, profile.values, http, MobilePlayback.signer, clock(), acceptable = acceptable)
+            MobilePlayback.ladder(id, profile.values, http, MobilePlayback.signer, clock(),
+                host = pinnedHost, acceptable = acceptable)
                 .also { profile.recordPlayablePrimaryModel() }
         } catch (empty: EmptyPlaybackResponseException) {
             profile.recordEmptyPrimaryModel(clock())
@@ -1061,8 +1068,8 @@ constructor(
             onPrimaryEmpty?.invoke()
             val transport = http.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
             val trace = PlaybackRequestTrace()
-            val entry = try {
-                tabVideoModel(id, profile, trace, transport, strict = true, mobileV5 = true)
+            val (entry, tabHost) = try {
+                mobileVideoTabModel(id, profile, trace, transport, pinnedHost)
             } catch (_: EmptyPlaybackResponseException) {
                 throw EmptyPlaybackResponseException(empty.detail, allPlaybackModelsEmpty = true).apply {
                     addSuppressed(empty)
@@ -1087,23 +1094,83 @@ constructor(
             if (rows.isNotEmpty()) return MobilePlayback.compatibleLadder(model, transport, rows, acceptable)
 
             // The tab model can contain only bytevc2. The mobile model on the same host can supply HEVC.
-            val alternateHost = PlayRetryPlan.host(0)
             try {
                 MobilePlayback.ladder(
-                    id, profile.values, http, MobilePlayback.signer, clock(), host = alternateHost, acceptable = acceptable,
+                    id, profile.values, http, MobilePlayback.signer, clock(), host = tabHost, acceptable = acceptable,
                 )
             } catch (alternate: IOException) {
                 RequestScope.ensureActive()
                 alternate.addSuppressed(empty)
                 alternate.addSuppressed(
                     PlaybackDiagnosticException(
-                        "video-tab-no-compatible-source ${trace.summary()} alternate-model=${PlayRetryPlan.tag(alternateHost)}"
+                        "video-tab-no-compatible-source ${trace.summary()} alternate-model=${PlayRetryPlan.tag(tabHost)}"
                     )
                 )
                 throw alternate
             }
         }
     }
+
+    private fun mobileVideoTabModel(
+        id: String,
+        profile: PlaybackDeviceSession.Profile,
+        trace: PlaybackRequestTrace,
+        transport: OkHttpClient,
+        pinnedHost: String?,
+    ): Pair<JSONObject?, String> {
+        if (pinnedHost != null) {
+            return tabVideoModel(id, profile, trace, transport, strict = true, mobileV5 = true, host = pinnedHost) to pinnedHost
+        }
+        val deadline = RequestScope.deadlineAtMost(Long.MAX_VALUE)
+        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        // Reserve part of the existing model deadline if the first tab host stalls.
+        val firstTransport = if (remaining >= 3_000L) {
+            val firstBudget = remaining - minOf(2_500L, remaining / 3)
+            val configured = transport.callTimeoutMillis.toLong().takeIf { it > 0 } ?: Long.MAX_VALUE
+            transport.newBuilder().callTimeout(minOf(firstBudget, configured), TimeUnit.MILLISECONDS).build()
+        } else transport
+        val firstHost = PlayRetryPlan.host(0)
+        try {
+            return tabVideoModel(id, profile, trace, firstTransport, strict = true, mobileV5 = true, host = firstHost) to firstHost
+        } catch (first: IOException) {
+            RequestScope.ensureActive()
+            val retryEmpty = first is EmptyPlaybackResponseException
+            if ((!modelTimedOut(first) && !retryEmpty) || System.nanoTime() >= deadline) throw first
+            val alternateHosts = if (retryEmpty) PlayRetryPlan.hosts.drop(1) else listOf(PlayRetryPlan.host(1))
+            var nonEmptyFailure: IOException? = null
+            for (alternateHost in alternateHosts) {
+                if (System.nanoTime() >= deadline) break
+                val model = try {
+                    tabVideoModel(id, profile, trace, transport, strict = true, mobileV5 = true, host = alternateHost)
+                } catch (alternate: IOException) {
+                    RequestScope.ensureActive()
+                    if (alternate is ContentHttpException || alternate is PlaybackSourceException ||
+                        alternate is PlaybackServiceBackoffException) {
+                        alternate.addSuppressed(first)
+                        throw alternate
+                    }
+                    if (!retryEmpty || alternate is EmptyPlaybackResponseException) {
+                        // The first host timed out, so another transport error or an empty reply cannot
+                        // establish that all models were empty. Keep the timeout for recent-source recovery.
+                        if (alternate !== first) first.addSuppressed(alternate)
+                    } else if (nonEmptyFailure == null) {
+                        nonEmptyFailure = alternate
+                    }
+                    continue
+                }
+                return (model ?: throw first) to alternateHost
+            }
+            nonEmptyFailure?.let {
+                it.addSuppressed(first)
+                throw it
+            }
+            throw first
+        }
+    }
+
+    private fun modelTimedOut(problem: IOException) =
+        problem is SocketTimeoutException ||
+            problem is InterruptedIOException && problem.message in setOf("timeout", "deadline reached")
 
     /** Retained legacy transport for compatibility regression coverage. */
     internal fun legacyStreamLadderWithCompatibility(id: String, metadataAhead: List<String> = emptyList(), speculative: Boolean = false): StreamLadder {

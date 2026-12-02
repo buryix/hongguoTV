@@ -64,7 +64,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "hongguoTV $VER (fix XGIMI MStar 1.0x/1.5x frame drops and portrait stability)" --notes "1. 恢复 MStar (OMX.MS.*) 异步解码队列并启用输入端 50ms 提前丢帧保护，同时保持关闭 650ms PCM 大缓冲，解决横屏与竖屏在 1.0× 原速和 1.5× 倍速下的抽帧与掉帧问题。\n2. 恢复 MStar 切集干净重建硬解器，彻底消除跨集 flush 复用导致 1.0× 偶发跌至 15fps 的暗病；保留不解绑 SurfaceView 的末帧截图遮罩过渡，兼顾竖屏零死锁与切集防闪黑。\n3. 晶晨 32 位盒子路径保持零改动。"
+            gh release create "$TAG" dist/* --title "hongguoTV $VER (upstream 0.16.27 + auto B/HL/LF empty-response fallback)" --notes "1. 合并上游 N3urda/hongguoTV 0.16.27：新增播放线路切换（自动 / B / HL / LF）、修复自动切集 20 秒误判重播、跨季换标题续播与相关剧接播。\n2. 自动线路遇到主接口及线路 B 返回 200/0B 空响应时，同一请求期限内自动顺延试切 HL / LF 移动直连节点，规避 51yidun 空包风控窗口。\n3. 保留全套自建补丁：HEIC 封面软解与 JNI 泄漏修复、32 位设备关闭 JIT、非 8 对齐流仅晶晨端降权、极米 MStar 异步队列与末帧遮罩无缝切集。"
           fi
 
       - uses: actions/upload-artifact@v4

@@ -15,6 +15,7 @@ import com.hongguotv.core.Detail
 
 /** Explicit real-network acceptance: uses the Activity's production player, never a sample URL. */
 class LivePlaybackInstrumentation : Instrumentation() {
+    private var updateArgs: Bundle? = null
     private var audioProbeArgs: Bundle? = null
     private var issue102Samples = false
     private var issue144Samples = false
@@ -23,6 +24,7 @@ class LivePlaybackInstrumentation : Instrumentation() {
     private var hevcRecovery = false
     private var softwareOverload = false
     override fun onCreate(arguments: Bundle?) {
+        if (arguments?.getString("updateAcceptance") != null) updateArgs = arguments
         if (arguments?.getString("audioProbe") == "true") audioProbeArgs = arguments
         issue102Samples = arguments?.getString("issue102Samples") == "true"
         issue144Samples = arguments?.getString("issue144Samples") == "true"
@@ -35,6 +37,7 @@ class LivePlaybackInstrumentation : Instrumentation() {
     private fun field(name: String) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
 
     override fun onStart() {
+        updateArgs?.let { UpdateAcceptance.run(this, it); return }
         audioProbeArgs?.let { AudioPlaybackAcceptance.run(this, it); return }
         if (decoderStability) { DecoderStabilityAcceptance.run(this, lowMemoryProfile, hevcRecovery, softwareOverload); return }
         if (issue144Samples) { Issue144DirectoryAcceptance.run(this); return }
@@ -172,16 +175,25 @@ class LivePlaybackInstrumentation : Instrumentation() {
             awaitFrame(first, 0, 19_000)
             runOnMainSync {
                 (field("library").get(current) as Library).autoNext = true
-                check(player()!!.duration > 3000)
-                player()!!.seekTo(player()!!.duration - 1000)
+                val p = player()!!
+                check(p.duration > 3000)
+                p.seekTo((p.duration - 10_000).coerceAtLeast(0))
             }
             awaitFrame(first, 1)
+            for ((key, index) in listOf(KeyEvent.KEYCODE_DPAD_UP to 0, KeyEvent.KEYCODE_DPAD_DOWN to 1)) {
+                runOnMainSync {
+                    check(current.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
+                    check(current.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
+                }
+                awaitFrame(first, index, 1500)
+            }
+            sendStatus(0, Bundle().apply { putString("stream", "PASS: automatic next and remote previous/next each rendered and advanced\n") })
             val second = repo.detail(home.items[1].id)
             start(second, 0)
             start(second, 1)
             val later = repo.detail("7663491547907755033")
             for (index in listOf(53, 54, 69)) start(later, index)
-            result.putString("stream", "PASS: seven real episodes, rendered frames, seek, pause/resume and automatic next episode\n")
+            result.putString("stream", "PASS: seven real episodes, rendered frames, seek, pause/resume and episode switching\n")
             runOnMainSync { current.finish() }
             finish(Activity.RESULT_OK, result)
         } catch (error: Throwable) {
